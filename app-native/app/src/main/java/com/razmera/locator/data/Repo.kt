@@ -35,6 +35,71 @@ class Repo(private val context: Context) {
 
     fun backupExists(): Boolean = Backup.exists(context)
 
+    /** "+ راك جديد": one more rack, kept in settings and in the synced payload. */
+    suspend fun addRack(): Int = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        val next = settings.containerCount + 1
+        db.settings().save(settings.copy(containerCount = next, dirty = true))
+        saveAll()
+        next
+    }
+
+    /** One save for the customer sheet: name, rack and status together. */
+    suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean) = withContext(Dispatchers.IO) {
+        val clean = name.trim().ifEmpty { person.name }
+        db.names().delete(person.id)
+        db.names().upsert(
+            PersonName(
+                id = "n:" + clean + "#" + rack,
+                name = clean,
+                container = rack,
+                done = done,
+                note = person.note,
+                addedAt = person.addedAt,
+                kind = person.kind
+            )
+        )
+        db.log().add(LogEntry(action = "edit", name = clean, container = person.container, target = rack))
+        markDirty()
+        saveAll()
+    }
+
+    suspend fun allNames(): List<PersonName> = withContext(Dispatchers.IO) { db.names().all() }
+
+    suspend fun rename(person: PersonName, name: String) = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean == person.name) return@withContext
+        db.names().delete(person.id)
+        db.names().upsert(person.copy(id = "n:" + clean + "#" + person.container, name = clean))
+        db.log().add(LogEntry(action = "rename", name = clean, container = person.container, target = person.container))
+        markDirty()
+        saveAll()
+    }
+
+    suspend fun remove(person: PersonName) = withContext(Dispatchers.IO) {
+        db.names().delete(person.id)
+        db.log().add(LogEntry(action = "delete", name = person.name, container = person.container))
+        markDirty()
+        saveAll()
+    }
+
+    suspend fun move(person: PersonName, rack: Int) = withContext(Dispatchers.IO) {
+        if (rack == person.container) return@withContext
+        db.names().delete(person.id)
+        db.names().upsert(person.copy(id = "n:" + person.name + "#" + rack, container = rack))
+        db.log().add(LogEntry(action = "move", name = person.name, container = person.container, target = rack))
+        markDirty()
+        saveAll()
+    }
+
+    /** استلم / ما استلم, stored locally and pushed on the next sync. */
+    suspend fun setDone(person: PersonName, done: Boolean) = withContext(Dispatchers.IO) {
+        db.names().upsert(person.copy(done = done))
+        db.log().add(LogEntry(action = if (done) "done" else "undone", name = person.name, container = person.container))
+        markDirty()
+        saveAll()
+    }
+
     /** Restore the copy in public storage even when the database already has names. */
     suspend fun restoreNow(): Int = withContext(Dispatchers.IO) {
         val raw = Backup.load(context) ?: return@withContext -1

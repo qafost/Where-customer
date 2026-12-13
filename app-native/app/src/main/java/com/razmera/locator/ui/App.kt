@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -55,7 +56,7 @@ import java.util.Locale
 
 private enum class Tab(val label: String, val icon: Int) {
     Search("بحث", R.drawable.ic_search),
-    Containers("الكونتينرات", R.drawable.ic_box),
+    Containers("الراكات", R.drawable.ic_box),
     Log("السجل", R.drawable.ic_clock),
     Sync("المزامنة", R.drawable.ic_refresh),
     Import("إضافة", R.drawable.ic_plus)
@@ -70,6 +71,7 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
     var showAdd by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<PersonName?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -90,7 +92,9 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                 openContainer != null -> ContainerScreen(
                     repo = repo,
                     number = openContainer!!,
-                    onBack = { openContainer = null }
+                    onBack = { openContainer = null },
+                    onToggleDone = { person -> scope.launch { repo.setDone(person, !person.done) } },
+                    onEdit = { editing = it }
                 )
                 tab == Tab.Search -> SearchScreen(
                     query = query,
@@ -100,6 +104,7 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                     containerCount = containerCount,
                     onOpen = { openContainer = it },
                     onGoSync = { tab = Tab.Sync },
+                    onToggleDone = { person -> scope.launch { repo.setDone(person, !person.done) } },
                     dark = dark,
                     onToggleTheme = onToggleTheme
                 )
@@ -107,7 +112,8 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                     count = containerCount,
                     repo = repo,
                     total = total,
-                    onOpen = { openContainer = it }
+                    onOpen = { openContainer = it },
+                    onAddRack = { scope.launch { repo.addRack() } }
                 )
                 tab == Tab.Log -> LogScreen(repo, scope)
                 tab == Tab.Sync -> SyncScreen(repo, scope, context)
@@ -125,18 +131,20 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     if (showAdd) {
         AddSheet(repo, containerCount, onClose = { showAdd = false })
     }
+    editing?.let { person ->
+        CustomerSheet(
+            repo = repo,
+            person = person,
+            rackCount = containerCount,
+            onClose = { editing = null }
+        )
+    }
 }
 
 @Composable
 private fun FloatingTabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val tabs = listOf(Tab.Search, Tab.Containers, Tab.Log, Tab.Sync)
-    val index = tabs.indexOf(current).coerceAtLeast(0)
-    val slide by animateFloatAsState(
-        targetValue = index.toFloat(),
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "tabSlide"
-    )
     Row(
         modifier
             .fillMaxWidth()
@@ -144,61 +152,58 @@ private fun FloatingTabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> U
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Separate round add button, outside the glass pill (lands on the right in RTL).
+        // Coloured round add button, outside the bar (lands on the right in RTL).
         Box(
             Modifier
                 .size(56.dp)
-                .shadow(10.dp, CircleShape, clip = false)
                 .clip(CircleShape)
-                .background(palette.card.copy(alpha = 0.92f))
-                .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                .background(BrandPink)
                 .clickable { onAdd() },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 painterResource(R.drawable.ic_plus),
                 contentDescription = "أضف أسماء",
-                tint = palette.ink,
-                modifier = Modifier.size(24.dp)
+                tint = Color.White,
+                modifier = Modifier.size(26.dp)
             )
         }
 
-        // The glass pill itself.
-        BoxWithConstraints(
+        // Flat white bar, no shadow. The active item grows into a pill with its label.
+        Row(
             Modifier
                 .weight(1f)
                 .height(64.dp)
-                .shadow(16.dp, CircleShape, clip = false)
                 .clip(CircleShape)
-                .background(palette.card.copy(alpha = 0.74f))
-                .border(1.dp, Color.White.copy(alpha = 0.62f), CircleShape)
+                .background(palette.card)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            val itemWidth = maxWidth / tabs.size
-            // The white disc that slides between items.
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = -(itemWidth * slide) + itemWidth / 2 - 24.dp)
-                    .size(48.dp)
-                    .shadow(6.dp, CircleShape, clip = false)
-                    .clip(CircleShape)
-                    .background(palette.card)
-            )
-            Row(Modifier.fillMaxSize()) {
-                tabs.forEach { item ->
-                    val active = item == current
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable { onSelect(item) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painterResource(item.icon),
-                            contentDescription = item.label,
-                            tint = if (active) palette.ink else palette.ink2,
-                            modifier = Modifier.size(24.dp)
+            tabs.forEach { item ->
+                val active = item == current
+                Row(
+                    Modifier
+                        .animateContentSize()
+                        .clip(CircleShape)
+                        .then(if (active) Modifier.background(palette.searchBg) else Modifier)
+                        .clickable { onSelect(item) }
+                        .padding(horizontal = if (active) 14.dp else 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painterResource(item.icon),
+                        contentDescription = item.label,
+                        tint = if (active) BrandPink else palette.ink2,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    if (active) {
+                        Text(
+                            item.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.ink,
+                            maxLines = 1
                         )
                     }
                 }
@@ -218,6 +223,7 @@ private fun SearchScreen(
     containerCount: Int,
     onOpen: (Int) -> Unit,
     onGoSync: () -> Unit,
+    onToggleDone: (PersonName) -> Unit,
     dark: Boolean,
     onToggleTheme: () -> Unit
 ) {
@@ -225,7 +231,7 @@ private fun SearchScreen(
     Column(Modifier.fillMaxSize()) {
         LargeHeader(
             title = "أين الزبونة؟",
-            subtitle = "$total اسم · $containerCount كونتينر",
+            subtitle = "$total اسم · $containerCount راك",
             trailing = {
                 Box(
                     Modifier
@@ -273,7 +279,12 @@ private fun SearchScreen(
                 CardBox {
                     LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
                         items(results, key = { it.id }) { person ->
-                            PersonRow(person, query) { onOpen(person.container) }
+                            PersonRow(
+                                person = person,
+                                query = query,
+                                onClick = { onOpen(person.container) },
+                                onToggle = { onToggleDone(person) }
+                            )
                             if (person != results.last()) ThinDivider()
                         }
                     }
@@ -284,12 +295,26 @@ private fun SearchScreen(
 }
 
 @Composable
-private fun PersonRow(person: PersonName, query: String, onClick: () -> Unit) {
+private fun PersonRow(person: PersonName, query: String, onClick: () -> Unit, onToggle: (() -> Unit)? = null) {
+    val colour = rackColor(person.container)
     RowItem(
-        leading = { Avatar(person.name.take(1), tinted = person.container > 0) },
+        leading = {
+            Box(
+                Modifier
+                    .size(Size.avatar)
+                    .background(colour.copy(alpha = 0.12f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    person.name.take(1),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colour
+                )
+            }
+        },
         title = person.name,
-        subtitle = if (person.container > 0) "كونتينر ${person.container}" else "شحن ومرتجعات",
-        trailing = { if (person.done) Icon(painterResource(R.drawable.ic_check), contentDescription = "اتسلمت", tint = LocalPalette.current.tint, modifier = Modifier.size(20.dp)) },
+        subtitle = if (person.container > 0) "راك ${person.container}" else "شحن ومرتجعات",
+        trailing = { StatusBadge(person.done, onToggle) },
         onClick = onClick
     )
 }
@@ -297,9 +322,27 @@ private fun PersonRow(person: PersonName, query: String, onClick: () -> Unit) {
 // ---------------------------------------------------------------- containers
 
 @Composable
-private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -> Unit) {
+private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -> Unit, onAddRack: () -> Unit) {
+    val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
-        LargeHeader(title = "الكونتينرات", subtitle = "$count كونتينر · $total اسم")
+        LargeHeader(
+            title = "الراكات",
+            subtitle = "$count راك · $total اسم",
+            trailing = {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.ink)
+                        .clickable { onAddRack() }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(painterResource(R.drawable.ic_plus), contentDescription = null, tint = palette.bg, modifier = Modifier.size(18.dp))
+                    Text("راك جديد", style = MaterialTheme.typography.labelMedium, color = palette.bg)
+                }
+            }
+        )
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 104.dp),
@@ -310,15 +353,21 @@ private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -
             items(count) { index ->
                 val number = index + 1
                 val names by repo.inContainer(number).collectAsState(initial = emptyList())
-                ContainerTile(number = number, size = names.size, onClick = { onOpen(number) })
+                ContainerTile(
+                    number = number,
+                    size = names.size,
+                    doneCount = names.count { it.done },
+                    onClick = { onOpen(number) }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ContainerTile(number: Int, size: Int, onClick: () -> Unit) {
+private fun ContainerTile(number: Int, size: Int, doneCount: Int, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val colour = rackColor(number)
     val empty = size == 0
     Column(
         Modifier
@@ -335,47 +384,97 @@ private fun ContainerTile(number: Int, size: Int, onClick: () -> Unit) {
             "$number",
             fontSize = 30.sp,
             fontWeight = FontWeight.Bold,
-            color = if (empty) palette.ink2.copy(alpha = 0.55f) else palette.ink
+            color = if (empty) palette.ink2.copy(alpha = 0.55f) else colour
         )
         Spacer(Modifier.height(6.dp))
         if (empty) {
             Text("فاضي", style = MaterialTheme.typography.bodySmall, color = palette.ink2.copy(alpha = 0.55f))
         } else {
-            Pill("$size اسم", tinted = true)
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(colour.copy(alpha = 0.12f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text("$size اسم", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colour)
+                if (doneCount > 0) Text("· $doneCount ✓", fontSize = 11.sp, color = DoneGreen)
+            }
         }
     }
 }
 
 @Composable
-private fun ContainerScreen(repo: Repo, number: Int, onBack: () -> Unit) {
+private fun ContainerScreen(
+    repo: Repo,
+    number: Int,
+    onBack: () -> Unit,
+    onToggleDone: (PersonName) -> Unit,
+    onEdit: (PersonName) -> Unit
+) {
     val palette = LocalPalette.current
     val names by repo.inContainer(number).collectAsState(initial = emptyList())
+    var filter by remember { mutableStateOf(0) }
+    val shown = when (filter) {
+        1 -> names.filter { it.done }
+        2 -> names.filter { !it.done }
+        else -> names
+    }
     Column(Modifier.fillMaxSize()) {
         LargeHeader(
-            title = "كونتينر $number",
-            subtitle = "${names.size} اسم",
+            title = "راك $number",
+            subtitle = "${names.size} اسم · ${names.count { it.done }} استلم",
             trailing = {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
                         .background(palette.card)
                         .clickable { onBack() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
                 ) { Text("رجوع", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
             }
         )
-        if (names.isEmpty()) {
-            EmptyNote("الكونتينر ده فاضي", "ضيف أسماء فيه من تبويب إضافة.")
+        Row(
+            Modifier.padding(horizontal = Space.m).padding(bottom = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            listOf("الكل" to 0, "استلم" to 1, "ما استلم" to 2).forEach { (label, value) ->
+                val active = filter == value
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) palette.ink else palette.card)
+                        .clickable { filter = value }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) palette.bg else palette.ink2
+                    )
+                }
+            }
+        }
+        if (shown.isEmpty()) {
+            EmptyNote(
+                if (names.isEmpty()) "الراك ده فاضي" else "مفيش حد بالحالة دي",
+                if (names.isEmpty()) "ضيف أسماء فيه من تبويب إضافة." else null
+            )
         } else {
             CardBox {
                 LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
-                    items(names, key = { it.id }) { person ->
-                        PersonRow(person, "") { }
-                        if (person != names.last()) ThinDivider()
+                    items(shown, key = { it.id }) { person ->
+                        PersonRow(
+                            person = person,
+                            query = "",
+                            onClick = { onEdit(person) },
+                            onToggle = { onToggleDone(person) }
+                        )
+                        if (person != shown.last()) ThinDivider()
                     }
                 }
             }
-            Spacer(Modifier.height(Space.m))
         }
     }
 }
@@ -425,7 +524,7 @@ private fun LogRow(entry: LogEntry) {
         leading = { Avatar(entry.name.take(1).ifEmpty { "•" }) },
         title = actionLabel(entry.action) + " " + entry.name,
         subtitle = listOfNotNull(
-            entry.container?.let { "كونتينر $it" },
+            entry.container?.let { "راك $it" },
             entry.device.ifEmpty { null },
             timeText(entry.at)
         ).joinToString(" · ")
@@ -558,6 +657,19 @@ private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, con
                 }
             }
         }
+        Box(Modifier.padding(horizontal = Space.m)) {
+            GhostButton("تصدير الأسماء") {
+                scope.launch {
+                    val list = repo.allNames().sortedWith(compareBy({ it.container }, { it.name }))
+                    val text = list.joinToString("\n") { "${it.name} - راك ${it.container}" }
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(send, "تصدير الأسماء"))
+                }
+            }
+        }
     }
 }
 
@@ -572,7 +684,7 @@ private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, c
     val lines = remember(text) { text.split("\n", ",").count { it.trim().isNotEmpty() } }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        LargeHeader(title = "إضافة أسماء", subtitle = "كونتينر $container · $lines اسم")
+        LargeHeader(title = "إضافة أسماء", subtitle = "راك $container · $lines اسم")
         LazyRow(
             contentPadding = PaddingValues(horizontal = Space.m),
             horizontalArrangement = Arrangement.spacedBy(Space.s)
@@ -624,7 +736,7 @@ private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, c
                 PrimaryButton("استورد", enabled = lines > 0) {
                     scope.launch {
                         val n = repo.addMany(text, container)
-                        status = "اتضاف $n اسم في كونتينر $container"
+                        status = "اتضاف $n اسم في راك $container"
                         text = ""
                     }
                 }
@@ -702,6 +814,112 @@ private fun AddSheet(repo: Repo, count: Int, onClose: () -> Unit) {
                     }
                 }
                 GhostButton("إلغاء", onClick = onClose)
+            }
+            Spacer(Modifier.height(Space.m))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- customer sheet
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomerSheet(repo: Repo, person: PersonName, rackCount: Int, onClose: () -> Unit) {
+    val palette = LocalPalette.current
+    var name by remember { mutableStateOf(person.name) }
+    var rack by remember { mutableStateOf(person.container.coerceAtLeast(1)) }
+    var done by remember { mutableStateOf(person.done) }
+    val scope = rememberCoroutineScope()
+
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = palette.bg
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m),
+            verticalArrangement = Arrangement.spacedBy(Space.m)
+        ) {
+            Text("بيانات الزبونة", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.card)
+                    .padding(horizontal = Space.gutter),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                listOf(true to "استلم", false to "ما استلم").forEach { (value, label) ->
+                    val active = done == value
+                    val colour = if (value) DoneGreen else NotDoneRed
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (active) colour.copy(alpha = 0.14f) else palette.card)
+                            .clickable { done = value },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) colour else palette.ink2
+                        )
+                    }
+                }
+            }
+
+            Text("انقلها لراك", style = MaterialTheme.typography.labelMedium, color = palette.ink2)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                items((1..rackCount).toList()) { n ->
+                    val active = rack == n
+                    val colour = rackColor(n)
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) colour else palette.card)
+                            .clickable { rack = n }
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            "$n",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) Color.White else palette.ink2
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) {
+                    PrimaryButton("حفظ") {
+                        scope.launch {
+                            repo.updateCustomer(person, name, rack, done)
+                            onClose()
+                        }
+                    }
+                }
+                Box {
+                    GhostButton("حذف") {
+                        scope.launch {
+                            repo.remove(person)
+                            onClose()
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(Space.m))
         }

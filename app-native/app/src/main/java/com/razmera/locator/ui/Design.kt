@@ -386,3 +386,41 @@ fun EmptyNote(title: String, body: String?) {
         }
     }
 }
+
+// ---------------------------------------------------------------- colour language
+
+/** One colour per rack so a rack is recognisable at a glance. */
+val RackColors = listOf(
+    Color(0xFF2563EB), Color(0xFF7C3AED), Color(0xFFDB2777), Color(0xFFEA580C),
+    Color(0xFF16A34A), Color(0xFF0891B2), Color(0xFF9333EA), Color(0xFFDC2626),
+    Color(0xFF65A30D), Color(0xFF0D9488), Color(0xFFC026D3), Color(0xFFD97706),
+    Color(0xFF475569)
+)
+
+fun rackColor(number: Int): Color = RackColors[((number - 1) % RackColors.size + RackColors.size) % RackColors.size]
+
+val BrandPink = Color(0xFFE11D63)
+val DoneGreen = Color(0xFF15A34A)
+val NotDoneRed = Color(0xFFDC2626)
+
+@Composable
+fun StatusBadge(done: Boolean, onClick: (() -> Unit)? = null) {
+    val colour = if (done) DoneGreen else NotDoneRed
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(colour.copy(alpha = 0.12f))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(Modifier.size(7.dp).background(colour, CircleShape))
+        Text(
+            if (done) "استلم" else "ما استلم",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colour
+        )
+    }
+}
