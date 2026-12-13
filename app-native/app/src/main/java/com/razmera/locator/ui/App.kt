@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -87,16 +89,36 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     val palette = LocalPalette.current
 
     Box(Modifier.fillMaxSize().background(palette.bg)) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(tab, openContainer) {
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onDragEnd = {
+                            if (openContainer == null) {
+                                val order = listOf(Tab.Search, Tab.Containers, Tab.Log, Tab.Sync)
+                                val at = order.indexOf(tab)
+                                if (drag < -60f && at in 0 until order.size - 1) tab = order[at + 1]
+                                else if (drag > 60f && at > 0) tab = order[at - 1]
+                            }
+                        }
+                    ) { _, delta -> drag += delta }
+                }
+        ) {
             when {
                 openContainer != null -> ContainerScreen(
                     repo = repo,
                     number = openContainer!!,
+                    rackCount = containerCount,
                     onBack = { openContainer = null },
                     onToggleDone = { person -> scope.launch { repo.setDone(person, !person.done) } },
                     onEdit = { editing = it }
                 )
                 tab == Tab.Search -> SearchScreen(
+                    repo = repo,
+                    staleDays = settings?.staleDays ?: 0,
                     query = query,
                     onQuery = { query = it },
                     results = results,
@@ -216,11 +238,13 @@ private fun FloatingTabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> U
 
 @Composable
 private fun SearchScreen(
+    repo: Repo,
     query: String,
     onQuery: (String) -> Unit,
     results: List<PersonName>,
     total: Int,
     containerCount: Int,
+    staleDays: Int,
     onOpen: (Int) -> Unit,
     onGoSync: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
@@ -228,6 +252,37 @@ private fun SearchScreen(
     onToggleTheme: () -> Unit
 ) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
+    var sort by remember { mutableStateOf(prefs.getString("sort", "az") ?: "az") }
+    var recent by remember { mutableStateOf(prefs.getString("recent", "") ?: "") }
+    val recentList = remember(recent) { recent.split("|").filter { it.isNotBlank() }.take(5) }
+    var stale by remember { mutableStateOf(0) }
+
+    LaunchedEffect(staleDays, total) {
+        stale = if (staleDays > 0) repo.countStale(staleDays) else 0
+    }
+
+    fun rememberQuery(q: String) {
+        val clean = q.trim()
+        if (clean.isEmpty()) return
+        val next = (listOf(clean) + recentList).distinct().take(5)
+        recent = next.joinToString("|")
+        prefs.edit().putString("recent", recent).apply()
+    }
+
+    val sorted = remember(results, sort) {
+        when (sort) {
+            "new" -> results.sortedByDescending { it.addedAt }
+            "old" -> results.sortedBy { it.addedAt }
+            else -> results.sortedBy { it.name }
+        }
+    }
+    val suggestions = remember(results, query) {
+        if (query.isBlank()) emptyList()
+        else results.filter { it.name.startsWith(query.trim(), ignoreCase = true) }.take(3)
+    }
+
     Column(Modifier.fillMaxSize()) {
         LargeHeader(
             title = "أين الزبونة؟",
@@ -252,40 +307,113 @@ private fun SearchScreen(
         )
         SearchField(query = query, onQuery = onQuery)
 
-        when {
-            total == 0 && query.isBlank() -> Column(Modifier.fillMaxSize()) {
-                Spacer(Modifier.height(Space.l))
+        if (query.isBlank()) {
+            if (recentList.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = Space.m, vertical = Space.s),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s)
+                ) {
+                    items(recentList) { term ->
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.card)
+                                .clickable { onQuery(term) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) { Text(term, style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+                    }
+                }
+            }
+            if (stale > 0) {
+                Box(Modifier.padding(horizontal = Space.m, vertical = Space.s)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFFFFF4E5))
+                            .padding(horizontal = Space.m, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.s)
+                    ) {
+                        Text(
+                            "$stale اسم قديم من أكتر من $staleDays يوم — راجعهم.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF92400E)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(Space.l))
+            if (total == 0) {
                 EmptyNote("لسه مفيش أسماء على التليفون", "اربط التطبيق بكود المتجر وتلاقي كل الأسماء هنا.")
                 Spacer(Modifier.height(Space.m))
                 Box(Modifier.padding(horizontal = Space.m)) {
                     PrimaryButton("اربط بكود المتجر", onClick = onGoSync)
                 }
+            } else {
+                EmptyNote("دوّر على زبونة", "اكتب اسم، أو رقم الراك، أو كلمة من الملاحظة.")
             }
-            query.isBlank() -> Column(Modifier.fillMaxSize()) {
-                Spacer(Modifier.height(Space.l))
-                EmptyNote("دوّر على زبونة", "اكتب جزء من الاسم.")
+        } else {
+            if (suggestions.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = Space.m, vertical = Space.s),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s)
+                ) {
+                    items(suggestions) { person ->
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.searchBg)
+                                .clickable { rememberQuery(person.name); onQuery(person.name) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) { Text(person.name, style = MaterialTheme.typography.labelMedium, color = palette.ink) }
+                    }
+                }
             }
-            results.isEmpty() -> Column(Modifier.fillMaxSize()) {
-                Spacer(Modifier.height(Space.l))
-                EmptyNote("مفيش حد بالاسم ده", "جرّب جزء تاني من الاسم.")
-            }
-            else -> {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s)
+            ) {
                 Text(
-                    "${results.size} نتيجة",
+                    "${sorted.size} نتيجة",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.ink2,
-                    modifier = Modifier.padding(start = Space.gutter + 4.dp, top = Space.m, bottom = Space.s)
+                    modifier = Modifier.weight(1f)
                 )
+                listOf("az" to "أبجدي", "new" to "الأحدث", "old" to "الأقدم").forEach { (key, label) ->
+                    val active = sort == key
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) palette.ink else palette.card)
+                            .clickable {
+                                sort = key
+                                prefs.edit().putString("sort", key).apply()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (active) palette.bg else palette.ink2
+                        )
+                    }
+                }
+            }
+            if (sorted.isEmpty()) {
+                EmptyNote("مفيش حد بالبحث ده", "جرّب اسم تاني، أو رقم الراك، أو كلمة من الملاحظة.")
+            } else {
                 CardBox {
                     LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
-                        items(results, key = { it.id }) { person ->
+                        items(sorted, key = { it.id }) { person ->
                             PersonRow(
                                 person = person,
                                 query = query,
-                                onClick = { onOpen(person.container) },
+                                onClick = { rememberQuery(query); onOpen(person.container) },
                                 onToggle = { onToggleDone(person) }
                             )
-                            if (person != results.last()) ThinDivider()
+                            if (person != sorted.last()) ThinDivider()
                         }
                     }
                 }
@@ -295,29 +423,50 @@ private fun SearchScreen(
 }
 
 @Composable
-private fun PersonRow(person: PersonName, query: String, onClick: () -> Unit, onToggle: (() -> Unit)? = null) {
+private fun PersonRow(
+    person: PersonName,
+    query: String,
+    onClick: () -> Unit,
+    onToggle: (() -> Unit)? = null,
+    selected: Boolean? = null
+) {
     val colour = rackColor(person.container)
     RowItem(
         leading = {
-            Box(
-                Modifier
-                    .size(Size.avatar)
-                    .background(colour.copy(alpha = 0.12f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    person.name.take(1),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colour
-                )
+            if (selected != null) {
+                Box(
+                    Modifier
+                        .size(Size.avatar)
+                        .background(if (selected) BrandPink else paletteOf().searchBg, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) Icon(
+                        painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    ) else Text(person.name.take(1), style = MaterialTheme.typography.titleMedium, color = colour)
+                }
+            } else {
+                Box(
+                    Modifier
+                        .size(Size.avatar)
+                        .background(colour.copy(alpha = 0.12f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(person.name.take(1), style = MaterialTheme.typography.titleMedium, color = colour)
+                }
             }
         },
         title = person.name,
         subtitle = if (person.container > 0) "راك ${person.container}" else "شحن ومرتجعات",
-        trailing = { StatusBadge(person.done, onToggle) },
+        trailing = { if (selected == null) StatusBadge(person.done, onToggle) else Unit },
         onClick = onClick
     )
 }
+
+@Composable
+private fun paletteOf() = LocalPalette.current
 
 // ---------------------------------------------------------------- containers
 
@@ -405,36 +554,65 @@ private fun ContainerTile(number: Int, size: Int, doneCount: Int, onClick: () ->
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContainerScreen(
     repo: Repo,
     number: Int,
+    rackCount: Int,
     onBack: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
     onEdit: (PersonName) -> Unit
 ) {
     val palette = LocalPalette.current
+    val scope = rememberCoroutineScope()
     val names by repo.inContainer(number).collectAsState(initial = emptyList())
     var filter by remember { mutableStateOf(0) }
+    var selecting by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
+    var moveTo by remember { mutableStateOf<Boolean>(false) }
+    var note by remember { mutableStateOf("") }
+
     val shown = when (filter) {
         1 -> names.filter { it.done }
         2 -> names.filter { !it.done }
         else -> names
     }
+    val delivered = names.count { it.done }
+
     Column(Modifier.fillMaxSize()) {
         LargeHeader(
             title = "راك $number",
-            subtitle = "${names.size} اسم · ${names.count { it.done }} استلم",
+            subtitle = "${names.size} اسم · $delivered استلم",
             trailing = {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.card)
-                        .clickable { onBack() }
-                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                ) { Text("رجوع", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.card)
+                            .clickable {
+                                selecting = !selecting
+                                selected.clear()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            if (selecting) "إلغاء" else "تحديد",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.ink2
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.card)
+                            .clickable { onBack() }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) { Text("رجوع", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+                }
             }
         )
+
         Row(
             Modifier.padding(horizontal = Space.m).padding(bottom = Space.s),
             horizontalArrangement = Arrangement.spacedBy(Space.s)
@@ -456,6 +634,15 @@ private fun ContainerScreen(
                 }
             }
         }
+
+        if (delivered > 0 && !selecting) {
+            Box(Modifier.padding(horizontal = Space.m).padding(bottom = Space.s)) {
+                GhostButton("حذف كل اللي اتسلم ($delivered)") {
+                    scope.launch { repo.deleteDelivered(number) }
+                }
+            }
+        }
+
         if (shown.isEmpty()) {
             EmptyNote(
                 if (names.isEmpty()) "الراك ده فاضي" else "مفيش حد بالحالة دي",
@@ -463,17 +650,85 @@ private fun ContainerScreen(
             )
         } else {
             CardBox {
-                LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 170.dp else 104.dp)) {
                     items(shown, key = { it.id }) { person ->
+                        val isSelected = selected.contains(person.id)
                         PersonRow(
                             person = person,
                             query = "",
-                            onClick = { onEdit(person) },
+                            selected = if (selecting) isSelected else null,
+                            onClick = {
+                                if (selecting) {
+                                    if (isSelected) selected.remove(person.id) else selected.add(person.id)
+                                } else onEdit(person)
+                            },
                             onToggle = { onToggleDone(person) }
                         )
                         if (person != shown.last()) ThinDivider()
                     }
                 }
+            }
+        }
+
+        if (selecting) {
+            val chosen = names.filter { selected.contains(it.id) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.m, vertical = Space.s),
+                horizontalArrangement = Arrangement.spacedBy(Space.s)
+            ) {
+                Box(Modifier.weight(1f)) {
+                    PrimaryButton(
+                        if (chosen.isEmpty()) "اختار أسماء" else "حذف ${chosen.size}",
+                        enabled = chosen.isNotEmpty()
+                    ) {
+                        scope.launch {
+                            repo.removeMany(chosen)
+                            selected.clear()
+                            selecting = false
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    GhostButton("نقل لراك", enabled = chosen.isNotEmpty()) { moveTo = true }
+                }
+            }
+        }
+    }
+
+    if (moveTo) {
+        ModalBottomSheet(
+            onDismissRequest = { moveTo = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.bg
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Space.m),
+                verticalArrangement = Arrangement.spacedBy(Space.m)
+            ) {
+                Text("انقل ${selected.size} اسم لراك", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    items((1..rackCount).toList()) { n ->
+                        val colour = rackColor(n)
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(colour)
+                                .clickable {
+                                    val chosen = names.filter { selected.contains(it.id) }
+                                    scope.launch {
+                                        repo.moveMany(chosen, n)
+                                        selected.clear()
+                                        selecting = false
+                                        moveTo = false
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 11.dp)
+                        ) { Text("$n", style = MaterialTheme.typography.labelLarge, color = Color.White) }
+                    }
+                }
+                Spacer(Modifier.height(Space.m))
             }
         }
     }
@@ -623,6 +878,35 @@ private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, con
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink,
                 modifier = Modifier.padding(horizontal = Space.gutter)
+            )
+        }
+
+        SectionLabel("تنبيه الأسماء القديمة")
+        CardBox {
+            RowItem(
+                leading = { Avatar("", square = true) },
+                title = if ((s?.staleDays ?: 0) > 0) "تنبيه بعد ${s?.staleDays} يوم" else "التنبيه مقفول",
+                subtitle = "بيفكرك بالأسماء اللي عدّت ومحدش علّمها استلم",
+                trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        listOf(0 to "قفل", 7 to "7", 14 to "14", 30 to "30").forEach { (days, label) ->
+                            val active = (s?.staleDays ?: 0) == days
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (active) palette.ink else palette.searchBg)
+                                    .clickable { scope.launch { repo.setStaleDays(days) } }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) palette.bg else palette.ink2
+                                )
+                            }
+                        }
+                    }
+                }
             )
         }
 

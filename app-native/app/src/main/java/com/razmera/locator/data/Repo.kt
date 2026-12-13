@@ -64,6 +64,51 @@ class Repo(private val context: Context) {
         saveAll()
     }
 
+    suspend fun removeMany(people: List<PersonName>) = withContext(Dispatchers.IO) {
+        if (people.isEmpty()) return@withContext
+        people.forEach { db.names().delete(it.id) }
+        db.log().add(LogEntry(action = "delete", name = "${people.size} أسماء"))
+        markDirty()
+        saveAll()
+    }
+
+    suspend fun moveMany(people: List<PersonName>, rack: Int) = withContext(Dispatchers.IO) {
+        if (people.isEmpty()) return@withContext
+        people.forEach { person ->
+            if (person.container != rack) {
+                db.names().delete(person.id)
+                db.names().upsert(person.copy(id = "n:" + person.name + "#" + rack, container = rack))
+            }
+        }
+        db.log().add(LogEntry(action = "move", name = "${people.size} أسماء", target = rack))
+        markDirty()
+        saveAll()
+    }
+
+    /** "حذف كل اللي اتسلم": inside one rack, or everywhere when rack is null. */
+    suspend fun deleteDelivered(rack: Int?): Int = withContext(Dispatchers.IO) {
+        val victims = db.names().all().filter { it.done && (rack == null || it.container == rack) }
+        victims.forEach { db.names().delete(it.id) }
+        if (victims.isNotEmpty()) {
+            db.log().add(LogEntry(action = "delete", name = "${victims.size} اتسلموا", container = rack))
+            markDirty()
+            saveAll()
+        }
+        victims.size
+    }
+
+    suspend fun setStaleDays(days: Int) = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        db.settings().save(settings.copy(staleDays = days))
+    }
+
+    /** Names added more than [days] days ago that nobody has marked as delivered. */
+    suspend fun countStale(days: Int): Int = withContext(Dispatchers.IO) {
+        if (days <= 0) return@withContext 0
+        val cutoff = System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L
+        db.names().all().count { !it.done && it.addedAt < cutoff }
+    }
+
     suspend fun allNames(): List<PersonName> = withContext(Dispatchers.IO) { db.names().all() }
 
     suspend fun rename(person: PersonName, name: String) = withContext(Dispatchers.IO) {

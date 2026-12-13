@@ -43,7 +43,7 @@ data class Settings(
 
 @Dao
 interface NameDao {
-    @Query("SELECT * FROM names WHERE name LIKE '%' || :q || '%' ORDER BY name COLLATE NOCASE")
+    @Query("SELECT * FROM names WHERE name LIKE '%' || :q || '%' OR (note IS NOT NULL AND note LIKE '%' || :q || '%') OR (:q != '' AND CAST(container AS TEXT) = :q) ORDER BY name COLLATE NOCASE")
     fun search(q: String): Flow<List<PersonName>>
 
     @Query("SELECT * FROM names WHERE container = :container ORDER BY name COLLATE NOCASE")
