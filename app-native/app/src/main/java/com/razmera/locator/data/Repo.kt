@@ -33,6 +33,19 @@ class Repo(private val context: Context) {
         parsed.size
     }
 
+    fun backupExists(): Boolean = Backup.exists(context)
+
+    /** Restore the copy in public storage even when the database already has names. */
+    suspend fun restoreNow(): Int = withContext(Dispatchers.IO) {
+        val raw = Backup.load(context) ?: return@withContext -1
+        val parsed = Payload.parse(raw)
+        if (parsed.isEmpty()) return@withContext -1
+        db.names().upsert(parsed)
+        db.log().add(LogEntry(action = "import", name = "${parsed.size} أسماء", container = null))
+        saveAll()
+        parsed.size
+    }
+
     suspend fun saveAll() = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
         Backup.save(context, Payload.build(db.names().all(), settings))

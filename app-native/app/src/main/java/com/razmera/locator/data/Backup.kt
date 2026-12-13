@@ -37,6 +37,19 @@ object Backup {
         }
     }
 
+    fun exists(context: Context): Boolean {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return find(context, FILE_NAME) != null || find(context, NEW_NAME) != null
+            }
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            return File(dir, FILE_NAME).exists() || File(dir, NEW_NAME).exists()
+        } catch (e: Exception) {
+            return false
+        }
+    }
+
     fun load(context: Context): String? {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
