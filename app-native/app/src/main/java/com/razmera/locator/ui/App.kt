@@ -4,9 +4,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -24,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -76,8 +84,8 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     val containerCount = settings?.containerCount ?: 13
     val palette = LocalPalette.current
 
-    Column(Modifier.fillMaxSize().background(palette.bg)) {
-        Box(Modifier.weight(1f)) {
+    Box(Modifier.fillMaxSize().background(palette.bg)) {
+        Box(Modifier.fillMaxSize()) {
             when {
                 openContainer != null -> ContainerScreen(
                     repo = repo,
@@ -106,7 +114,12 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                 tab == Tab.Import -> ImportScreen(repo, scope, containerCount)
             }
         }
-        TabBar(current = if (openContainer != null) Tab.Containers else tab, onSelect = { tab = it; openContainer = null }, onAdd = { showAdd = true })
+        FloatingTabBar(
+            current = if (openContainer != null) Tab.Containers else tab,
+            onSelect = { tab = it; openContainer = null },
+            onAdd = { showAdd = true },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 
     if (showAdd) {
@@ -115,41 +128,79 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
 }
 
 @Composable
-private fun TabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> Unit) {
+private fun FloatingTabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
-    Column {
-        HorizontalDivider(thickness = 1.dp, color = palette.line.copy(alpha = 0.7f))
-        Row(
+    val tabs = listOf(Tab.Search, Tab.Containers, Tab.Log, Tab.Sync)
+    val index = tabs.indexOf(current).coerceAtLeast(0)
+    val slide by animateFloatAsState(
+        targetValue = index.toFloat(),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "tabSlide"
+    )
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.m, vertical = Space.m),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Separate round add button, outside the glass pill (lands on the right in RTL).
+        Box(
             Modifier
-                .fillMaxWidth()
-                .background(palette.barBg)
-                .padding(top = 10.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
+                .size(56.dp)
+                .shadow(10.dp, CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(palette.card.copy(alpha = 0.92f))
+                .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                .clickable { onAdd() },
+            contentAlignment = Alignment.Center
         ) {
-            Tab.entries.forEach { item ->
-                val active = item == current
-                Column(
-                    Modifier
-                        .width(68.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { if (item == Tab.Import) onAdd() else onSelect(item) }
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        painterResource(item.icon),
-                        contentDescription = item.label,
-                        tint = if (active) palette.ink else palette.ink2,
-                        modifier = Modifier.size(Size.icon)
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        item.label,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (active) palette.ink else palette.ink2,
-                        maxLines = 1
-                    )
+            Icon(
+                painterResource(R.drawable.ic_plus),
+                contentDescription = "أضف أسماء",
+                tint = palette.ink,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        // The glass pill itself.
+        BoxWithConstraints(
+            Modifier
+                .weight(1f)
+                .height(64.dp)
+                .shadow(16.dp, CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(palette.card.copy(alpha = 0.74f))
+                .border(1.dp, Color.White.copy(alpha = 0.62f), CircleShape)
+        ) {
+            val itemWidth = maxWidth / tabs.size
+            // The white disc that slides between items.
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = -(itemWidth * slide) + itemWidth / 2 - 24.dp)
+                    .size(48.dp)
+                    .shadow(6.dp, CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(palette.card)
+            )
+            Row(Modifier.fillMaxSize()) {
+                tabs.forEach { item ->
+                    val active = item == current
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable { onSelect(item) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painterResource(item.icon),
+                            contentDescription = item.label,
+                            tint = if (active) palette.ink else palette.ink2,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
         }
@@ -220,7 +271,7 @@ private fun SearchScreen(
                     modifier = Modifier.padding(start = Space.gutter + 4.dp, top = Space.m, bottom = Space.s)
                 )
                 CardBox {
-                    LazyColumn {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
                         items(results, key = { it.id }) { person ->
                             PersonRow(person, query) { onOpen(person.container) }
                             if (person != results.last()) ThinDivider()
@@ -251,7 +302,7 @@ private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -
         LargeHeader(title = "الكونتينرات", subtitle = "$count كونتينر · $total اسم")
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(horizontal = Space.m),
+            contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 104.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
@@ -317,7 +368,7 @@ private fun ContainerScreen(repo: Repo, number: Int, onBack: () -> Unit) {
             EmptyNote("الكونتينر ده فاضي", "ضيف أسماء فيه من تبويب إضافة.")
         } else {
             CardBox {
-                LazyColumn {
+                LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
                     items(names, key = { it.id }) { person ->
                         PersonRow(person, "") { }
                         if (person != names.last()) ThinDivider()
@@ -355,7 +406,7 @@ private fun LogScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope) {
             EmptyNote("السجل فاضي", "كل إضافة أو حذف أو مزامنة بتتسجل هنا.")
         } else {
             CardBox {
-                LazyColumn {
+                LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
                     items(rows, key = { it.id }) { entry ->
                         LogRow(entry)
                         if (entry != rows.last()) ThinDivider()
@@ -401,7 +452,7 @@ private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, con
     var hasBackup by remember { mutableStateOf(repo.backupExists()) }
     val s: Settings? = settings
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         LargeHeader(
             title = "المزامنة",
             subtitle = "آخر مزامنة · ${timeText(s?.lastSync ?: 0L)}"
@@ -520,7 +571,7 @@ private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, c
     var status by remember { mutableStateOf("") }
     val lines = remember(text) { text.split("\n", ",").count { it.trim().isNotEmpty() } }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         LargeHeader(title = "إضافة أسماء", subtitle = "كونتينر $container · $lines اسم")
         LazyRow(
             contentPadding = PaddingValues(horizontal = Space.m),
@@ -583,6 +634,7 @@ private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, c
         if (status.isNotEmpty()) {
             Text(status, style = MaterialTheme.typography.bodyMedium, color = palette.ink, modifier = Modifier.padding(horizontal = Space.gutter))
         }
+        Spacer(Modifier.height(104.dp))
     }
 }
 
