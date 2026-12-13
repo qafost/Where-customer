@@ -5,39 +5,37 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.razmera.locator.R
 import com.razmera.locator.data.LogEntry
 import com.razmera.locator.data.PersonName
 import com.razmera.locator.data.Repo
@@ -47,25 +45,23 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    Search("بحث", Icons.Default.Search),
-    Containers("الكونتينرات", Icons.Default.List),
-    Log("السجل", Icons.Default.DateRange),
-    Sync("المزامنة", Icons.Default.Refresh),
-    Import("استيراد", Icons.Default.Add)
+private enum class Tab(val label: String, val icon: Int) {
+    Search("بحث", R.drawable.ic_search),
+    Containers("الكونتينرات", R.drawable.ic_box),
+    Log("السجل", R.drawable.ic_clock),
+    Sync("المزامنة", R.drawable.ic_refresh),
+    Import("إضافة", R.drawable.ic_plus)
 }
 
 private fun timeText(at: Long): String =
     if (at <= 0L) "—" else SimpleDateFormat("d MMM · h:mm a", Locale("ar")).format(Date(at))
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LocatorApp(repo: Repo) {
+fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     var tab by remember { mutableStateOf(Tab.Search) }
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
     var showAdd by remember { mutableStateOf(false) }
-    var showHelp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -78,281 +74,157 @@ fun LocatorApp(repo: Repo) {
     val total by repo.count().collectAsState(initial = 0)
     val settings by repo.settings().collectAsState(initial = null)
     val containerCount = settings?.containerCount ?: 13
+    val palette = LocalPalette.current
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                title = {
-                    Column {
-                        Text(
-                            if (openContainer != null) "كونتينر $openContainer" else "أين الزبونة؟",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Spacer(Modifier.height(Space.xs))
-                        Text(
-                            "$total اسم · $containerCount كونتينر",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (openContainer != null) {
-                        IconButton(onClick = { openContainer = null }, modifier = Modifier.size(Size.touch)) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "رجوع")
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showHelp = true }, modifier = Modifier.size(Size.touch)) {
-                        Icon(Icons.Default.Info, contentDescription = "مساعدة")
-                    }
-                    IconButton(onClick = { showAdd = true }, modifier = Modifier.size(Size.touch)) {
-                        Icon(Icons.Default.Add, contentDescription = "أضف أسماء")
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                Tab.entries.forEach { item ->
-                    NavigationBarItem(
-                        selected = tab == item && openContainer == null,
-                        onClick = { tab = item; openContainer = null },
-                        icon = { Icon(item.icon, contentDescription = null) },
-                        label = { Text(item.label, style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-            }
-        }
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(palette.bg)) {
+        Box(Modifier.weight(1f)) {
             when {
-                openContainer != null -> ContainerScreen(repo, openContainer!!, onBack = { openContainer = null })
+                openContainer != null -> ContainerScreen(
+                    repo = repo,
+                    number = openContainer!!,
+                    onBack = { openContainer = null }
+                )
                 tab == Tab.Search -> SearchScreen(
                     query = query,
                     onQuery = { query = it },
                     results = results,
-                    onOpen = { openContainer = it },
                     total = total,
-                    onGoSync = { tab = Tab.Sync }
+                    containerCount = containerCount,
+                    onOpen = { openContainer = it },
+                    onGoSync = { tab = Tab.Sync },
+                    dark = dark,
+                    onToggleTheme = onToggleTheme
                 )
-                tab == Tab.Containers -> ContainersScreen(containerCount, repo, onOpen = { openContainer = it })
+                tab == Tab.Containers -> ContainersScreen(
+                    count = containerCount,
+                    repo = repo,
+                    total = total,
+                    onOpen = { openContainer = it }
+                )
                 tab == Tab.Log -> LogScreen(repo, scope)
                 tab == Tab.Sync -> SyncScreen(repo, scope, context)
                 tab == Tab.Import -> ImportScreen(repo, scope, containerCount)
             }
         }
+        TabBar(current = if (openContainer != null) Tab.Containers else tab, onSelect = { tab = it; openContainer = null }, onAdd = { showAdd = true })
     }
 
     if (showAdd) {
         AddSheet(repo, containerCount, onClose = { showAdd = false })
     }
-    if (showHelp) {
-        HelpSheet(onClose = { showHelp = false })
-    }
-}
-
-// ---------------------------------------------------------------- shared pieces
-
-@Composable
-private fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(Space.m), content = content)
-    }
 }
 
 @Composable
-private fun EmptyState(title: String, body: String, icon: ImageVector = Icons.Default.Search) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xl),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier.size(64.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.height(Space.m))
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(Space.xs))
-        Text(
-            body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-        )
-    }
-}
-
-@Composable
-private fun highlighted(name: String, query: String): AnnotatedString {
-    val q = query.trim()
-    val accent = MaterialTheme.colorScheme.secondaryContainer
-    val onAccent = MaterialTheme.colorScheme.onSecondaryContainer
-    return buildAnnotatedString {
-        if (q.isEmpty()) {
-            append(name)
-            return@buildAnnotatedString
-        }
-        val at = name.indexOf(q, ignoreCase = true)
-        if (at < 0) {
-            append(name)
-            return@buildAnnotatedString
-        }
-        append(name.substring(0, at))
-        withStyle(SpanStyle(background = accent, color = onAccent, fontWeight = FontWeight.Bold)) {
-            append(name.substring(at, at + q.length))
-        }
-        append(name.substring(at + q.length))
-    }
-}
-
-@Composable
-private fun Avatar(text: String, square: Boolean = false) {
-    Box(
-        Modifier
-            .size(Size.avatar)
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant,
-                if (square) MaterialTheme.shapes.small else CircleShape
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun NameRow(
-    person: PersonName,
-    query: String,
-    onClick: () -> Unit
-) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface) {
+private fun TabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> Unit) {
+    val palette = LocalPalette.current
+    Column {
+        HorizontalDivider(thickness = 1.dp, color = palette.line.copy(alpha = 0.7f))
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = Size.row)
-                .padding(horizontal = Space.m, vertical = Space.s),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.m)
+                .background(palette.barBg)
+                .padding(top = 10.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            Avatar(person.name.take(1))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    highlighted(person.name, query),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1
-                )
-                Spacer(Modifier.height(Space.xs))
-                Text(
-                    if (person.container > 0) "كونتينر ${person.container}" else "شحن ومرتجعات",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (person.done) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = "اتسلمت",
-                    tint = MaterialTheme.colorScheme.secondary
-                )
+            Tab.entries.forEach { item ->
+                val active = item == current
+                Column(
+                    Modifier
+                        .width(68.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { if (item == Tab.Import) onAdd() else onSelect(item) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        painterResource(item.icon),
+                        contentDescription = item.label,
+                        tint = if (active) palette.ink else palette.ink2,
+                        modifier = Modifier.size(Size.icon)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        item.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (active) palette.ink else palette.ink2,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
-}
-
-@Composable
-private fun ListDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = Space.m + Size.avatar + Space.m),
-        color = MaterialTheme.colorScheme.outlineVariant
-    )
 }
 
 // ---------------------------------------------------------------- search
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchScreen(
     query: String,
     onQuery: (String) -> Unit,
     results: List<PersonName>,
-    onOpen: (Int) -> Unit,
     total: Int,
-    onGoSync: () -> Unit
+    containerCount: Int,
+    onOpen: (Int) -> Unit,
+    onGoSync: () -> Unit,
+    dark: Boolean,
+    onToggleTheme: () -> Unit
 ) {
-    val keyboard = LocalSoftwareKeyboardController.current
+    val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQuery,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Space.m, vertical = Space.s)
-                .heightIn(min = Size.touch),
-            placeholder = { Text("اسم الزبونة") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQuery("") }, modifier = Modifier.size(Size.touch)) {
-                        Icon(Icons.Default.Clear, contentDescription = "امسح")
-                    }
+        LargeHeader(
+            title = "أين الزبونة؟",
+            subtitle = "$total اسم · $containerCount كونتينر",
+            trailing = {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.card)
+                        .clickable { onToggleTheme() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painterResource(if (dark) R.drawable.ic_sun else R.drawable.ic_moon),
+                        contentDescription = "الوضع الليلي",
+                        tint = palette.ink2,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-            },
-            shape = MaterialTheme.shapes.extraLarge,
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() })
+            }
         )
+        SearchField(query = query, onQuery = onQuery)
 
         when {
-            query.isBlank() && total == 0 -> Column(Modifier.fillMaxSize()) {
-                EmptyState(
-                    title = "لسه مفيش أسماء",
-                    body = "اربط التطبيق بكود المتجر وهتلاقي الأسماء كلها هنا على طول."
-                )
-                Button(
-                    onClick = onGoSync,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m).heightIn(min = Size.touch)
-                ) { Text("اربط بكود المتجر") }
+            total == 0 && query.isBlank() -> Column(Modifier.fillMaxSize()) {
+                Spacer(Modifier.height(Space.l))
+                EmptyNote("لسه مفيش أسماء على التليفون", "اربط التطبيق بكود المتجر وتلاقي كل الأسماء هنا.")
+                Spacer(Modifier.height(Space.m))
+                Box(Modifier.padding(horizontal = Space.m)) {
+                    PrimaryButton("اربط بكود المتجر", onClick = onGoSync)
+                }
             }
-            query.isBlank() -> EmptyState(
-                title = "دوّر على زبونة",
-                body = "اكتب أول حرفين من الاسم وهتلاقيها في أنهي كونتينر. عندك $total اسم محفوظ على التليفون."
-            )
-            results.isEmpty() -> EmptyState(
-                title = "مفيش حد بالاسم ده",
-                body = "جرّب تكتب جزء تاني من الاسم، أو شوف الكونتينرات بنفسك.",
-                icon = Icons.Default.Info
-            )
+            query.isBlank() -> Column(Modifier.fillMaxSize()) {
+                Spacer(Modifier.height(Space.l))
+                EmptyNote("دوّر على زبونة", "اكتب جزء من الاسم.")
+            }
+            results.isEmpty() -> Column(Modifier.fillMaxSize()) {
+                Spacer(Modifier.height(Space.l))
+                EmptyNote("مفيش حد بالاسم ده", "جرّب جزء تاني من الاسم.")
+            }
             else -> {
                 Text(
                     "${results.size} نتيجة",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = Space.m, vertical = Space.xs)
+                    color = palette.ink2,
+                    modifier = Modifier.padding(start = Space.gutter + 4.dp, top = Space.m, bottom = Space.s)
                 )
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(results, key = { it.id }) { person ->
-                        NameRow(person, query, onClick = { onOpen(person.container) })
-                        ListDivider()
+                CardBox {
+                    LazyColumn {
+                        items(results, key = { it.id }) { person ->
+                            PersonRow(person, query) { onOpen(person.container) }
+                            if (person != results.last()) ThinDivider()
+                        }
                     }
                 }
             }
@@ -360,62 +232,99 @@ private fun SearchScreen(
     }
 }
 
+@Composable
+private fun PersonRow(person: PersonName, query: String, onClick: () -> Unit) {
+    RowItem(
+        leading = { Avatar(person.name.take(1), tinted = person.container > 0) },
+        title = person.name,
+        subtitle = if (person.container > 0) "كونتينر ${person.container}" else "شحن ومرتجعات",
+        trailing = { if (person.done) Icon(painterResource(R.drawable.ic_check), contentDescription = "اتسلمت", tint = LocalPalette.current.tint, modifier = Modifier.size(20.dp)) },
+        onClick = onClick
+    )
+}
+
 // ---------------------------------------------------------------- containers
 
 @Composable
-private fun ContainersScreen(count: Int, repo: Repo, onOpen: (Int) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        items((1..count).toList()) { number ->
-            val names by repo.inContainer(number).collectAsState(initial = emptyList())
-            Surface(onClick = { onOpen(number) }, color = MaterialTheme.colorScheme.surface) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = Size.row)
-                        .padding(horizontal = Space.m, vertical = Space.s),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.m)
-                ) {
-                    Avatar("$number", square = true)
-                    Column(Modifier.weight(1f)) {
-                        Text("كونتينر $number", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(Space.xs))
-                        Text(
-                            if (names.isEmpty()) "فاضي" else "${names.size} اسم",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        LargeHeader(title = "الكونتينرات", subtitle = "$count كونتينر · $total اسم")
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            contentPadding = PaddingValues(horizontal = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(count) { index ->
+                val number = index + 1
+                val names by repo.inContainer(number).collectAsState(initial = emptyList())
+                ContainerTile(number = number, size = names.size, onClick = { onOpen(number) })
             }
-            ListDivider()
+        }
+    }
+}
+
+@Composable
+private fun ContainerTile(number: Int, size: Int, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val empty = size == 0
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .height(104.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (empty) palette.card.copy(alpha = 0.55f) else palette.card)
+            .clickable(onClick = onClick)
+            .padding(Space.s),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            "$number",
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (empty) palette.ink2.copy(alpha = 0.55f) else palette.ink
+        )
+        Spacer(Modifier.height(6.dp))
+        if (empty) {
+            Text("فاضي", style = MaterialTheme.typography.bodySmall, color = palette.ink2.copy(alpha = 0.55f))
+        } else {
+            Pill("$size اسم", tinted = true)
         }
     }
 }
 
 @Composable
 private fun ContainerScreen(repo: Repo, number: Int, onBack: () -> Unit) {
+    val palette = LocalPalette.current
     val names by repo.inContainer(number).collectAsState(initial = emptyList())
     Column(Modifier.fillMaxSize()) {
-        Text(
-            "${names.size} اسم في الكونتينر ده",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = Space.m, vertical = Space.s)
+        LargeHeader(
+            title = "كونتينر $number",
+            subtitle = "${names.size} اسم",
+            trailing = {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.card)
+                        .clickable { onBack() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) { Text("رجوع", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+            }
         )
         if (names.isEmpty()) {
-            EmptyState(
-                title = "الكونتينر ده فاضي",
-                body = "ضيف أسماء فيه من زرار + فوق، أو انقلها من الاستيراد.",
-                icon = Icons.Default.List
-            )
+            EmptyNote("الكونتينر ده فاضي", "ضيف أسماء فيه من تبويب إضافة.")
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(names, key = { it.id }) { person ->
-                    NameRow(person, "", onClick = { })
-                    ListDivider()
+            CardBox {
+                LazyColumn {
+                    items(names, key = { it.id }) { person ->
+                        PersonRow(person, "") { }
+                        if (person != names.last()) ThinDivider()
+                    }
                 }
             }
+            Spacer(Modifier.height(Space.m))
         }
     }
 }
@@ -424,69 +333,52 @@ private fun ContainerScreen(repo: Repo, number: Int, onBack: () -> Unit) {
 
 @Composable
 private fun LogScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope) {
+    val palette = LocalPalette.current
     val rows by repo.log().collectAsState(initial = emptyList())
     Column(Modifier.fillMaxSize()) {
+        LargeHeader(
+            title = "السجل",
+            subtitle = if (rows.isEmpty()) null else "${rows.size} حركة",
+            trailing = if (rows.isEmpty()) null else {
+                {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.card)
+                            .clickable { scope.launch { repo.clearLog() } }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) { Text("امسح", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+                }
+            }
+        )
         if (rows.isEmpty()) {
-            EmptyState(
-                title = "السجل فاضي",
-                body = "كل إضافة أو حذف أو مزامنة بتتسجل هنا بالوقت.",
-                icon = Icons.Default.DateRange
-            )
+            EmptyNote("السجل فاضي", "كل إضافة أو حذف أو مزامنة بتتسجل هنا.")
         } else {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "${rows.size} حركة",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = { scope.launch { repo.clearLog() } }, modifier = Modifier.heightIn(min = Size.touch)) {
-                    Text("امسح السجل")
+            CardBox {
+                LazyColumn {
+                    items(rows, key = { it.id }) { entry ->
+                        LogRow(entry)
+                        if (entry != rows.last()) ThinDivider()
+                    }
                 }
             }
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(rows, key = { it.id }) { entry ->
-                    LogRow(entry)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
+            Spacer(Modifier.height(Space.m))
         }
     }
 }
 
 @Composable
 private fun LogRow(entry: LogEntry) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = Size.row)
-            .padding(horizontal = Space.m, vertical = Space.s),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.m)
-    ) {
-        Avatar(entry.name.take(1).ifEmpty { "•" })
-        Column(Modifier.weight(1f)) {
-            Text(
-                actionLabel(entry.action) + " " + entry.name,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1
-            )
-            Spacer(Modifier.height(Space.xs))
-            Text(
-                listOfNotNull(
-                    entry.container?.let { "كونتينر $it" },
-                    entry.device.ifEmpty { null },
-                    timeText(entry.at)
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
+    val palette = LocalPalette.current
+    RowItem(
+        leading = { Avatar(entry.name.take(1).ifEmpty { "•" }) },
+        title = actionLabel(entry.action) + " " + entry.name,
+        subtitle = listOfNotNull(
+            entry.container?.let { "كونتينر $it" },
+            entry.device.ifEmpty { null },
+            timeText(entry.at)
+        ).joinToString(" · ")
+    )
 }
 
 private fun actionLabel(action: String): String = when (action) {
@@ -501,6 +393,7 @@ private fun actionLabel(action: String): String = when (action) {
 
 @Composable
 private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, context: Context) {
+    val palette = LocalPalette.current
     val settings by repo.settings().collectAsState(initial = null)
     var code by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
@@ -508,119 +401,110 @@ private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, con
     var hasBackup by remember { mutableStateOf(repo.backupExists()) }
     val s: Settings? = settings
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(Space.m),
-        verticalArrangement = Arrangement.spacedBy(Space.m)
-    ) {
-        SectionCard {
-            Text("كود المتجر", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(Space.s))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    s?.storeCode?.ifEmpty { "—" } ?: "—",
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = {
-                        val c = s?.storeCode ?: return@TextButton
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("كود المتجر", c))
-                        Toast.makeText(context, "اتنسخ", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.heightIn(min = Size.touch)
-                ) { Text("انسخ") }
-            }
-            Spacer(Modifier.height(Space.xs))
-            Text(
-                "أي موبايل تاني يكتب الكود ده يشوف نفس الأسماء.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxSize()) {
+        LargeHeader(
+            title = "المزامنة",
+            subtitle = "آخر مزامنة · ${timeText(s?.lastSync ?: 0L)}"
+        )
+        CardBox {
+            RowItem(
+                leading = { Avatar("", square = true, tinted = true) },
+                title = s?.storeCode?.ifEmpty { "—" } ?: "—",
+                subtitle = "كود المتجر · اضغط للنسخ",
+                trailing = { Pill("نسخ") },
+                onClick = {
+                    val c = s?.storeCode ?: return@RowItem
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("كود المتجر", c))
+                    Toast.makeText(context, "اتنسخ", Toast.LENGTH_SHORT).show()
+                }
             )
         }
 
-        OutlinedTextField(
-            value = code,
-            onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(6) },
-            label = { Text("اربط بكود موجود") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = Size.touch),
-            singleLine = true,
-            shape = MaterialTheme.shapes.small
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Button(
-                onClick = {
+        SectionLabel("اربط بجهاز تاني")
+        Box(Modifier.padding(horizontal = Space.m)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.card)
+                    .padding(horizontal = Space.gutter),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = code,
+                    onValueChange = { v -> code = v.uppercase().filter { it.isLetterOrDigit() }.take(6) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                    modifier = Modifier.weight(1f)
+                )
+                if (code.isEmpty()) Text("كود المتجر (6 حروف)", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            Box(Modifier.weight(1f)) {
+                PrimaryButton("اربط", enabled = !busy && code.length == 6) {
                     busy = true
                     scope.launch {
                         val r = repo.join(code)
                         status = r.fold({ "تم الربط: $it اسم" }, { it.message ?: "فشل الربط" })
                         busy = false
                     }
-                },
-                enabled = !busy,
-                modifier = Modifier.heightIn(min = Size.touch)
-            ) { Text("اربط") }
-            OutlinedButton(
-                onClick = {
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                GhostButton("زامن دلوقتي", enabled = !busy) {
                     busy = true
                     scope.launch {
                         val r = repo.sync()
                         status = r.fold({ "اتزامن: $it اسم" }, { it.message ?: "فشلت المزامنة" })
                         busy = false
                     }
-                },
-                enabled = !busy,
-                modifier = Modifier.heightIn(min = Size.touch)
-            ) { Text("زامن دلوقتي") }
-        }
-
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (status.isNotEmpty()) {
-            SectionCard {
-                Text(status, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
-
-        Text(
-            "آخر مزامنة: ${timeText(s?.lastSync ?: 0L)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        SectionCard {
-            Text("النسخة الاحتياطية", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(Space.xs))
+        if (status.isNotEmpty()) {
             Text(
-                if (hasBackup) "في نسخة محفوظة على التليفون في Download/Razmera." else "لسه مفيش نسخة محفوظة على التليفون.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                status,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.ink,
+                modifier = Modifier.padding(horizontal = Space.gutter)
             )
-            Spacer(Modifier.height(Space.m))
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            repo.saveAll()
-                            hasBackup = repo.backupExists()
-                            status = "اتعملت نسخة احتياطية"
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = Size.touch)
-                ) { Text("اعمل نسخة") }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            val n = repo.restoreNow()
-                            status = if (n >= 0) "اترجعت $n اسم" else "مفيش نسخة تترجع"
-                            hasBackup = repo.backupExists()
-                        }
-                    },
-                    enabled = hasBackup,
-                    modifier = Modifier.heightIn(min = Size.touch)
-                ) { Text("استعادة") }
+        }
+
+        SectionLabel("النسخة الاحتياطية")
+        CardBox {
+            RowItem(
+                leading = { Avatar("", square = true) },
+                title = if (hasBackup) "في نسخة على التليفون" else "لسه مفيش نسخة",
+                subtitle = "Download/WhereCustomer"
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            Box(Modifier.weight(1f)) {
+                GhostButton("اعمل نسخة") {
+                    scope.launch {
+                        repo.saveAll()
+                        hasBackup = repo.backupExists()
+                        status = "اتعملت نسخة احتياطية"
+                    }
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                GhostButton("استعادة", enabled = hasBackup) {
+                    scope.launch {
+                        val n = repo.restoreNow()
+                        status = if (n >= 0) "اترجعت $n اسم" else "مفيش نسخة تترجع"
+                        hasBackup = repo.backupExists()
+                    }
+                }
             }
         }
     }
@@ -630,59 +514,84 @@ private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, con
 
 @Composable
 private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, containerCount: Int) {
+    val palette = LocalPalette.current
     var text by remember { mutableStateOf("") }
     var container by remember { mutableStateOf(1) }
     var status by remember { mutableStateOf("") }
     val lines = remember(text) { text.split("\n", ",").count { it.trim().isNotEmpty() } }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(Space.m),
-        verticalArrangement = Arrangement.spacedBy(Space.m)
-    ) {
-        Text("الصق الأسماء سطر سطر، واختار الكونتينر.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+    Column(Modifier.fillMaxSize()) {
+        LargeHeader(title = "إضافة أسماء", subtitle = "كونتينر $container · $lines اسم")
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
             items((1..containerCount).toList()) { n ->
-                FilterChip(
-                    selected = container == n,
-                    onClick = { container = n },
-                    label = { Text("$n") }
-                )
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (container == n) palette.ink else palette.card)
+                        .clickable { container = n }
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        "$n",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (container == n) palette.bg else palette.ink2
+                    )
+                }
             }
         }
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            label = { Text("الأسماء") },
-            placeholder = { Text("اسم\nاسم\nاسم") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp),
-            shape = MaterialTheme.shapes.small
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                onClick = {
+        Spacer(Modifier.height(Space.m))
+        Box(Modifier.padding(horizontal = Space.m)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 180.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.card)
+                    .padding(Space.gutter),
+                verticalAlignment = Alignment.Top
+            ) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp)
+                )
+                if (text.isEmpty()) {
+                    Text("اسم\nاسم\nاسم", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.m),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.m)
+        ) {
+            Box(Modifier.weight(1f)) {
+                PrimaryButton("استورد", enabled = lines > 0) {
                     scope.launch {
                         val n = repo.addMany(text, container)
                         status = "اتضاف $n اسم في كونتينر $container"
                         text = ""
                     }
-                },
-                enabled = lines > 0,
-                modifier = Modifier.heightIn(min = Size.touch)
-            ) { Text("استورد") }
-            Spacer(Modifier.width(Space.m))
-            Text("$lines اسم", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text("$lines اسم", style = MaterialTheme.typography.bodySmall, color = palette.ink2)
         }
-        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
+        if (status.isNotEmpty()) {
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = palette.ink, modifier = Modifier.padding(horizontal = Space.gutter))
+        }
     }
 }
 
-// ---------------------------------------------------------------- sheets
+// ---------------------------------------------------------------- add sheet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddSheet(repo: Repo, count: Int, onClose: () -> Unit) {
+    val palette = LocalPalette.current
     var text by remember { mutableStateOf("") }
     var container by remember { mutableStateOf(1) }
     val scope = rememberCoroutineScope()
@@ -690,79 +599,58 @@ private fun AddSheet(repo: Repo, count: Int, onClose: () -> Unit) {
 
     ModalBottomSheet(
         onDismissRequest = onClose,
-        containerColor = MaterialTheme.colorScheme.surface
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = palette.bg
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Space.m),
             verticalArrangement = Arrangement.spacedBy(Space.m)
         ) {
-            Text("أضف أسماء", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "اختار الكونتينر، والصق الأسماء سطر سطر.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("أضف أسماء", style = MaterialTheme.typography.titleLarge, color = palette.ink)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 items((1..count).toList()) { n ->
-                    FilterChip(
-                        selected = container == n,
-                        onClick = { container = n },
-                        label = { Text("$n") }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (container == n) palette.ink else palette.card)
+                            .clickable { container = n }
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            "$n",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (container == n) palette.bg else palette.ink2
+                        )
+                    }
+                }
+            }
+            Box {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 140.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.card)
+                        .padding(Space.gutter),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
                     )
+                    if (text.isEmpty()) Text("اسم\nاسم", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
                 }
             }
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text("الأسماء") },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
-                shape = MaterialTheme.shapes.small
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { scope.launch { repo.addMany(text, container); onClose() } },
-                    enabled = lines > 0,
-                    modifier = Modifier.weight(1f).heightIn(min = Size.touch)
-                ) { Text(if (lines > 0) "أضف $lines اسم" else "أضف") }
-                TextButton(onClick = onClose, modifier = Modifier.heightIn(min = Size.touch)) { Text("إلغاء") }
-            }
-            Spacer(Modifier.height(Space.m))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HelpSheet(onClose: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = Space.m),
-            verticalArrangement = Arrangement.spacedBy(Space.m)
-        ) {
-            Text("إزاي تستخدمه", style = MaterialTheme.typography.titleLarge)
-            listOf(
-                "اكتب جزء من اسم الزبونة في البحث، والتطبيق يقولك الكونتينر على طول.",
-                "تبويب الكونتينرات بيعرض كل كونتينر وفيه كام اسم.",
-                "زرار + بيضيف أسماء في كونتينر بسرعة.",
-                "المزامنة بتخلي الأسماء على أكتر من موبايل بنفس كود المتجر.",
-                "كل حاجة محفوظة على التليفون، والتطبيق شغال من غير نت."
-            ).forEach { line ->
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Text("•", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(line, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) {
+                    PrimaryButton(if (lines > 0) "أضف $lines اسم" else "أضف", enabled = lines > 0) {
+                        scope.launch { repo.addMany(text, container); onClose() }
+                    }
                 }
+                GhostButton("إلغاء", onClick = onClose)
             }
-            Button(
-                onClick = onClose,
-                modifier = Modifier.fillMaxWidth().heightIn(min = Size.touch)
-            ) { Text("تمام") }
             Spacer(Modifier.height(Space.m))
         }
     }

@@ -3,14 +3,18 @@ package com.razmera.locator
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.razmera.locator.data.Repo
+import com.razmera.locator.ui.LocalPalette
 import com.razmera.locator.ui.LocatorApp
 import com.razmera.locator.ui.LocatorTheme
 import java.util.concurrent.TimeUnit
@@ -19,10 +23,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = Repo(applicationContext)
+        val prefs = getSharedPreferences("ui", MODE_PRIVATE)
         scheduleSync()
         setContent {
-            LocatorTheme(dark = isSystemInDarkTheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) { LocatorApp(repo) }
+            // Light is the default; the header toggle remembers the choice.
+            var dark by remember { mutableStateOf(prefs.getString("theme", "light") == "dark") }
+            LocatorTheme(dark = dark) {
+                Surface(modifier = Modifier.fillMaxSize(), color = LocalPalette.current.bg) {
+                    LocatorApp(
+                        repo = repo,
+                        dark = dark,
+                        onToggleTheme = {
+                            dark = !dark
+                            prefs.edit().putString("theme", if (dark) "dark" else "light").apply()
+                        }
+                    )
+                }
             }
         }
     }
