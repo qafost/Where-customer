@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,8 +25,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val repo = Repo(applicationContext)
         val prefs = getSharedPreferences("ui", MODE_PRIVATE)
+
         scheduleSync()
         setContent {
+            // 3.6 turns the stale-name alert on by default (7 days) once.
+            LaunchedEffect(Unit) {
+                if (!prefs.getBoolean("staleDefault", false)) {
+                    prefs.edit().putBoolean("staleDefault", true).apply()
+                    if (repo.ensureSettings().staleDays == 0) repo.setStaleDays(7)
+                }
+            }
             // Light is the default; the header toggle remembers the choice.
             var dark by remember { mutableStateOf(prefs.getString("theme", "light") == "dark") }
             LocatorTheme(dark = dark) {

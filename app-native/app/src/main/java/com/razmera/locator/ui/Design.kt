@@ -211,6 +211,7 @@ fun RowItem(
     leading: @Composable () -> Unit,
     title: String,
     subtitle: String?,
+    subtitleColor: Color? = null,
     trailing: @Composable (() -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
@@ -238,7 +239,7 @@ fun RowItem(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.ink2,
+                    color = subtitleColor ?: palette.ink2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -409,9 +410,9 @@ fun StatusBadge(done: Boolean, onClick: (() -> Unit)? = null) {
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(colour.copy(alpha = 0.12f))
+            .background(colour.copy(alpha = 0.14f))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {

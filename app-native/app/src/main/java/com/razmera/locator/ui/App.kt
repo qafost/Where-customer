@@ -13,6 +13,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -67,6 +69,7 @@ private enum class Tab(val label: String, val icon: Int) {
 private fun timeText(at: Long): String =
     if (at <= 0L) "—" else SimpleDateFormat("d MMM · h:mm a", Locale("ar")).format(Date(at))
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     var tab by remember { mutableStateOf(Tab.Search) }
@@ -86,7 +89,9 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     val total by repo.count().collectAsState(initial = 0)
     val settings by repo.settings().collectAsState(initial = null)
     val containerCount = settings?.containerCount ?: 13
+    val rackLabels = repo.labels(settings)
     val palette = LocalPalette.current
+    val keyboardOpen = WindowInsets.isImeVisible
 
     Box(Modifier.fillMaxSize().background(palette.bg)) {
         Box(
@@ -112,6 +117,16 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                     repo = repo,
                     number = openContainer!!,
                     rackCount = containerCount,
+                    staleDays = settings?.staleDays ?: 7,
+                    label = rackLabels[openContainer] ?: "",
+                    isShipping = openContainer == (settings?.shippingRack ?: 7),
+                    onMakeShipping = {
+                        val rack = openContainer ?: return@ContainerScreen
+                        scope.launch {
+                            repo.setShippingRack(rack)
+                            repo.setLabel(rack, Repo.SHIPPING_LABEL)
+                        }
+                    },
                     onBack = { openContainer = null },
                     onToggleDone = { person -> scope.launch { repo.setDone(person, !person.done) } },
                     onEdit = { editing = it }
@@ -119,6 +134,7 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                 tab == Tab.Search -> SearchScreen(
                     repo = repo,
                     staleDays = settings?.staleDays ?: 0,
+                    labels = rackLabels,
                     query = query,
                     onQuery = { query = it },
                     results = results,
@@ -134,20 +150,24 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                     count = containerCount,
                     repo = repo,
                     total = total,
+                    labels = rackLabels,
                     onOpen = { openContainer = it },
-                    onAddRack = { scope.launch { repo.addRack() } }
+                    onAddRack = { scope.launch { repo.addRack() } },
+                    onOpenLog = { tab = Tab.Log }
                 )
                 tab == Tab.Log -> LogScreen(repo, scope)
                 tab == Tab.Sync -> SyncScreen(repo, scope, context)
                 tab == Tab.Import -> ImportScreen(repo, scope, containerCount)
             }
         }
-        FloatingTabBar(
-            current = if (openContainer != null) Tab.Containers else tab,
-            onSelect = { tab = it; openContainer = null },
-            onAdd = { showAdd = true },
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+        if (!keyboardOpen) {
+            FloatingTabBar(
+                current = if (openContainer != null) Tab.Containers else tab,
+                onSelect = { tab = it; openContainer = null },
+                onAdd = { showAdd = true },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
     }
 
     if (showAdd) {
@@ -245,6 +265,7 @@ private fun SearchScreen(
     total: Int,
     containerCount: Int,
     staleDays: Int,
+    labels: Map<Int, String>,
     onOpen: (Int) -> Unit,
     onGoSync: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
@@ -280,7 +301,9 @@ private fun SearchScreen(
     }
     val suggestions = remember(results, query) {
         if (query.isBlank()) emptyList()
-        else results.filter { it.name.startsWith(query.trim(), ignoreCase = true) }.take(3)
+        else results.filter { it.name.startsWith(query.trim(), ignoreCase = true) }
+            .distinctBy { it.name }
+            .take(6)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -355,18 +378,32 @@ private fun SearchScreen(
             }
         } else {
             if (suggestions.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = Space.m, vertical = Space.s),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s)
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.xs),
+                    verticalArrangement = Arrangement.spacedBy(Space.s)
                 ) {
-                    items(suggestions) { person ->
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(palette.searchBg)
-                                .clickable { rememberQuery(person.name); onQuery(person.name) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) { Text(person.name, style = MaterialTheme.typography.labelMedium, color = palette.ink) }
+                    suggestions.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                            row.forEach { person ->
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.card)
+                                        .clickable { rememberQuery(person.name); onQuery(person.name) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        person.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -405,11 +442,13 @@ private fun SearchScreen(
                 EmptyNote("مفيش حد بالبحث ده", "جرّب اسم تاني، أو رقم الراك، أو كلمة من الملاحظة.")
             } else {
                 CardBox {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 150.dp)) {
                         items(sorted, key = { it.id }) { person ->
                             PersonRow(
                                 person = person,
                                 query = query,
+                                staleDays = staleDays,
+                                label = labels[person.container] ?: "",
                                 onClick = { rememberQuery(query); onOpen(person.container) },
                                 onToggle = { onToggleDone(person) }
                             )
@@ -426,18 +465,29 @@ private fun SearchScreen(
 private fun PersonRow(
     person: PersonName,
     query: String,
+    staleDays: Int,
+    label: String = "",
     onClick: () -> Unit,
     onToggle: (() -> Unit)? = null,
     selected: Boolean? = null
 ) {
+    val palette = LocalPalette.current
     val colour = rackColor(person.container)
+    val days = ((System.currentTimeMillis() - person.addedAt) / 86_400_000L).toInt()
+    val stale = staleDays > 0 && days > staleDays && !person.done
+    val subtitle = buildString {
+        append(if (person.container > 0) "راك ${person.container}" else "شحن ومرتجعات")
+        if (label.isNotEmpty()) append(" · $label")
+        append(" · بقاله $days يوم")
+        if (stale) append(" · قعد كتير")
+    }
     RowItem(
         leading = {
             if (selected != null) {
                 Box(
                     Modifier
                         .size(Size.avatar)
-                        .background(if (selected) BrandPink else paletteOf().searchBg, CircleShape),
+                        .background(if (selected) BrandPink else palette.searchBg, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     if (selected) Icon(
@@ -459,7 +509,8 @@ private fun PersonRow(
             }
         },
         title = person.name,
-        subtitle = if (person.container > 0) "راك ${person.container}" else "شحن ومرتجعات",
+        subtitle = subtitle,
+        subtitleColor = if (stale) NotDoneRed else null,
         trailing = { if (selected == null) StatusBadge(person.done, onToggle) else Unit },
         onClick = onClick
     )
@@ -471,13 +522,33 @@ private fun paletteOf() = LocalPalette.current
 // ---------------------------------------------------------------- containers
 
 @Composable
-private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -> Unit, onAddRack: () -> Unit) {
+private fun ContainersScreen(
+    count: Int,
+    repo: Repo,
+    total: Int,
+    onOpen: (Int) -> Unit,
+    onAddRack: () -> Unit,
+    onOpenLog: () -> Unit,
+    labels: Map<Int, String>
+) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
         LargeHeader(
             title = "الراكات",
             subtitle = "$count راك · $total اسم",
             trailing = {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.card)
+                        .clickable { onOpenLog() }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("السجل", style = MaterialTheme.typography.labelMedium, color = palette.ink2)
+                }
+                Spacer(Modifier.width(Space.s))
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(50))
@@ -494,7 +565,7 @@ private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -
         )
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 104.dp),
+            contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 150.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
@@ -506,6 +577,7 @@ private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -
                     number = number,
                     size = names.size,
                     doneCount = names.count { it.done },
+                    label = labels[number] ?: "",
                     onClick = { onOpen(number) }
                 )
             }
@@ -514,7 +586,7 @@ private fun ContainersScreen(count: Int, repo: Repo, total: Int, onOpen: (Int) -
 }
 
 @Composable
-private fun ContainerTile(number: Int, size: Int, doneCount: Int, onClick: () -> Unit) {
+private fun ContainerTile(number: Int, size: Int, doneCount: Int, label: String, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val colour = rackColor(number)
     val empty = size == 0
@@ -536,6 +608,18 @@ private fun ContainerTile(number: Int, size: Int, doneCount: Int, onClick: () ->
             color = if (empty) palette.ink2.copy(alpha = 0.55f) else colour
         )
         Spacer(Modifier.height(6.dp))
+        if (label.isNotEmpty()) {
+            Text(
+                label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFB45309),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+            Spacer(Modifier.height(3.dp))
+        }
         if (empty) {
             Text("فاضي", style = MaterialTheme.typography.bodySmall, color = palette.ink2.copy(alpha = 0.55f))
         } else {
@@ -560,7 +644,11 @@ private fun ContainerScreen(
     repo: Repo,
     number: Int,
     rackCount: Int,
+    staleDays: Int,
+    label: String,
+    isShipping: Boolean,
     onBack: () -> Unit,
+    onMakeShipping: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
     onEdit: (PersonName) -> Unit
 ) {
@@ -571,7 +659,8 @@ private fun ContainerScreen(
     var selecting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var moveTo by remember { mutableStateOf<Boolean>(false) }
-    var note by remember { mutableStateOf("") }
+    var editingLabel by remember { mutableStateOf(false) }
+    var labelText by remember { mutableStateOf(label) }
 
     val shown = when (filter) {
         1 -> names.filter { it.done }
@@ -580,12 +669,47 @@ private fun ContainerScreen(
     }
     val delivered = names.count { it.done }
 
+    if (isShipping) {
+        ShippingRackScreen(
+            repo = repo,
+            number = number,
+            label = label,
+            staleDays = staleDays,
+            names = names,
+            onBack = onBack,
+            onEdit = onEdit,
+            onStatus = { person, status -> scope.launch { repo.setStatus(person, status) } }
+        )
+        return
+    }
+
     Column(Modifier.fillMaxSize()) {
         LargeHeader(
             title = "راك $number",
-            subtitle = "${names.size} اسم · $delivered استلم",
+            subtitle = if (label.isEmpty()) "${names.size} اسم · $delivered استلم"
+            else "$label · ${names.size} اسم · $delivered استلم",
             trailing = {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.card)
+                            .clickable { labelText = label; editingLabel = true }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) { Text("لافتة", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.tintSoft)
+                            .clickable { onMakeShipping() }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            "شحن ومرتجعات",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.tint
+                        )
+                    }
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
@@ -650,12 +774,14 @@ private fun ContainerScreen(
             )
         } else {
             CardBox {
-                LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 170.dp else 104.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 220.dp else 150.dp)) {
                     items(shown, key = { it.id }) { person ->
                         val isSelected = selected.contains(person.id)
                         PersonRow(
                             person = person,
                             query = "",
+                            staleDays = staleDays,
+                            label = label,
                             selected = if (selecting) isSelected else null,
                             onClick = {
                                 if (selecting) {
@@ -697,6 +823,59 @@ private fun ContainerScreen(
         }
     }
 
+    if (editingLabel) {
+        ModalBottomSheet(
+            onDismissRequest = { editingLabel = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.bg
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Space.m),
+                verticalArrangement = Arrangement.spacedBy(Space.m)
+            ) {
+                Text("لافتة راك $number", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.card)
+                        .padding(horizontal = Space.gutter),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = labelText,
+                        onValueChange = { labelText = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (labelText.isEmpty()) {
+                        Text("مثال: الشحن والمرتجعات", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Box(Modifier.weight(1f)) {
+                        PrimaryButton("حفظ") {
+                            scope.launch {
+                                repo.setLabel(number, labelText)
+                                editingLabel = false
+                            }
+                        }
+                    }
+                    GhostButton("مسح") {
+                        scope.launch {
+                            repo.setLabel(number, "")
+                            labelText = ""
+                            editingLabel = false
+                        }
+                    }
+                }
+                Spacer(Modifier.height(Space.m))
+            }
+        }
+    }
+
     if (moveTo) {
         ModalBottomSheet(
             onDismissRequest = { moveTo = false },
@@ -734,6 +913,221 @@ private fun ContainerScreen(
     }
 }
 
+private val shippingStates = listOf(
+    "ready" to "جاهز للشحن",
+    "shipped" to "اتشحن",
+    "returned" to "مرتجع",
+    "delivered" to "تم التسليم"
+)
+
+private fun stateColour(state: String): Color = when (state) {
+    "ready" -> Color(0xFF2563EB)
+    "shipped" -> Color(0xFF7C3AED)
+    "returned" -> Color(0xFFDC2626)
+    "delivered" -> Color(0xFF15A34A)
+    else -> Color(0xFF8A8A8E)
+}
+
+@Composable
+private fun ShippingRackScreen(
+    repo: Repo,
+    number: Int,
+    label: String,
+    staleDays: Int,
+    names: List<PersonName>,
+    onBack: () -> Unit,
+    onEdit: (PersonName) -> Unit,
+    onStatus: (PersonName, String) -> Unit
+) {
+    val palette = LocalPalette.current
+    var filter by remember { mutableStateOf("all") }
+
+    val shown = if (filter == "all") names else names.filter { it.status == filter }
+    val counts = shippingStates.associate { (key, _) -> key to names.count { it.status == key } }
+
+    Column(Modifier.fillMaxSize()) {
+        LargeHeader(
+            title = if (label.isEmpty()) "الشحن والمرتجعات" else label,
+            subtitle = "راك $number · ${names.size} اسم",
+            trailing = {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.card)
+                        .clickable { onBack() }
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) { Text("رجوع", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+            }
+        )
+
+        // counters
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            CounterTile("الكل", names.size, palette.ink, Modifier.weight(1f))
+            shippingStates.take(2).forEach { (key, short) ->
+                CounterTile(short, counts[key] ?: 0, stateColour(key), Modifier.weight(1f))
+            }
+        }
+        Spacer(Modifier.height(Space.s))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            shippingStates.drop(2).forEach { (key, short) ->
+                CounterTile(short, counts[key] ?: 0, stateColour(key), Modifier.weight(1f))
+            }
+            Spacer(Modifier.weight(1f))
+        }
+
+        // segmented filter
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = Space.m, vertical = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            item {
+                FilterPill("الكل", filter == "all", palette.ink) { filter = "all" }
+            }
+            items(shippingStates) { (key, short) ->
+                FilterPill(short, filter == key, stateColour(key)) { filter = key }
+            }
+        }
+
+        if (shown.isEmpty()) {
+            EmptyNote(
+                if (names.isEmpty()) "مفيش حاجة في الراك ده" else "مفيش حاجة بالحالة دي",
+                if (names.isEmpty()) "أي اسم تحطه هنا هيظهر في القسم ده." else null
+            )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 150.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.s)
+            ) {
+                items(shown, key = { it.id }) { person ->
+                    ShippingCard(
+                        person = person,
+                        staleDays = staleDays,
+                        onClick = { onEdit(person) },
+                        onStatus = { status -> onStatus(person, status) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CounterTile(label: String, value: Int, colour: Color, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.card)
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("$value", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colour)
+        Spacer(Modifier.height(2.dp))
+        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = palette.ink2, maxLines = 1)
+    }
+}
+
+@Composable
+private fun FilterPill(label: String, active: Boolean, colour: Color, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) colour else palette.card)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) Color.White else palette.ink2,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ShippingCard(
+    person: PersonName,
+    staleDays: Int,
+    onClick: () -> Unit,
+    onStatus: (String) -> Unit
+) {
+    val palette = LocalPalette.current
+    val days = ((System.currentTimeMillis() - person.addedAt) / 86_400_000L).toInt()
+    val stale = staleDays > 0 && days > staleDays && person.status != "delivered"
+    val colour = stateColour(person.status)
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.card)
+            .clickable(onClick = onClick)
+            .padding(Space.m),
+        verticalArrangement = Arrangement.spacedBy(Space.s)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                person.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.ink,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(colour.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    shippingStates.firstOrNull { it.first == person.status }?.second ?: "بدون حالة",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colour
+                )
+            }
+        }
+        Text(
+            if (stale) "بقالها $days يوم · قعدت كتير" else "بقالها $days يوم",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (stale) NotDoneRed else palette.ink2
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            shippingStates.forEach { (key, short) ->
+                val active = person.status == key
+                val c = stateColour(key)
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) c else palette.searchBg)
+                        .clickable { onStatus(key) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        short,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) Color.White else palette.ink2,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- log
 
 @Composable
@@ -760,7 +1154,7 @@ private fun LogScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope) {
             EmptyNote("السجل فاضي", "كل إضافة أو حذف أو مزامنة بتتسجل هنا.")
         } else {
             CardBox {
-                LazyColumn(contentPadding = PaddingValues(bottom = 104.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = 150.dp)) {
                     items(rows, key = { it.id }) { entry ->
                         LogRow(entry)
                         if (entry != rows.last()) ThinDivider()
@@ -1030,7 +1424,7 @@ private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, c
         if (status.isNotEmpty()) {
             Text(status, style = MaterialTheme.typography.bodyMedium, color = palette.ink, modifier = Modifier.padding(horizontal = Space.gutter))
         }
-        Spacer(Modifier.height(104.dp))
+        Spacer(Modifier.height(150.dp))
     }
 }
 

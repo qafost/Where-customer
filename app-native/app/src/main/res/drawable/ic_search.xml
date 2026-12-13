@@ -3,14 +3,14 @@
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
     <path
-        android:pathData="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z"
+        android:pathData="M10.8 3.8a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z"
         android:strokeColor="#FF000000"
         android:strokeWidth="1.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:fillColor="@android:color/transparent" />
     <path
-        android:pathData="M20 20l-3.6-3.6"
+        android:pathData="M19.6 19.6l-3.3-3.3"
         android:strokeColor="#FF000000"
         android:strokeWidth="1.5"
         android:strokeLineCap="round"

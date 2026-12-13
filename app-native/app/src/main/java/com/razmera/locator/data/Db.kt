@@ -2,6 +2,8 @@ package com.razmera.locator.data
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "names")
@@ -12,7 +14,8 @@ data class PersonName(
     val done: Boolean = false,
     val note: String? = null,
     val addedAt: Long = System.currentTimeMillis(),
-    val kind: String = "normal"
+    val kind: String = "normal",
+    val status: String = ""
 )
 
 @Entity(tableName = "log")
@@ -33,12 +36,14 @@ data class Settings(
     val deviceName: String = "",
     val containerCount: Int = 13,
     val limitPerContainer: Int = 0,
-    val staleDays: Int = 0,
+    val staleDays: Int = 7,
     val theme: String = "auto",
     val lastSync: Long = 0,
     val rev: Int = 0,
     val updatedAt: Long = 0,
-    val dirty: Boolean = false
+    val dirty: Boolean = false,
+    val labels: String = "",
+    val shippingRack: Int = 7
 )
 
 @Dao
@@ -92,7 +97,7 @@ interface SettingsDao {
     suspend fun save(settings: Settings)
 }
 
-@Database(entities = [PersonName::class, LogEntry::class, Settings::class], version = 1, exportSchema = false)
+@Database(entities = [PersonName::class, LogEntry::class, Settings::class], version = 4, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun names(): NameDao
     abstract fun log(): LogDao
@@ -100,8 +105,29 @@ abstract class AppDb : RoomDatabase() {
 
     companion object {
         @Volatile private var instance: AppDb? = null
+
+        /** v2 only adds the rack-label column, so the names never get wiped. */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE settings ADD COLUMN labels TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE settings ADD COLUMN shippingRack INTEGER NOT NULL DEFAULT 7")
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE names ADD COLUMN status TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "locator.db")
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration()
                 .build().also { instance = it }
         }

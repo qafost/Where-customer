@@ -12,7 +12,14 @@ object Payload {
         for (c in 1..settings.containerCount) {
             val bucket = JSONArray()
             names.filter { it.container == c && it.kind == "normal" }.forEach { n ->
-                bucket.put(JSONObject().put("name", n.name).put("added", n.addedAt).put("done", n.done).put("note", n.note ?: ""))
+                bucket.put(
+                    JSONObject()
+                        .put("name", n.name)
+                        .put("added", n.addedAt)
+                        .put("done", n.done)
+                        .put("note", n.note ?: "")
+                        .put("status", n.status)
+                )
             }
             containers.put(bucket)
         }
@@ -20,8 +27,13 @@ object Payload {
         names.filter { it.kind != "normal" }.forEach { n ->
             ship.put(JSONObject().put("name", n.name).put("kind", n.kind).put("added", n.addedAt))
         }
+        val labels = JSONObject()
+        runCatching { JSONObject(settings.labels) }.getOrNull()?.let { obj ->
+            obj.keys().forEach { key -> labels.put(key, obj.optString(key, "")) }
+        }
         return JSONObject()
             .put("app", "container-finder")
+            .put("labels", labels)
             .put("version", 3)
             .put("numbers", numbers)
             .put("containers", containers)
@@ -51,7 +63,10 @@ object Payload {
                             done = item.optBoolean("done", false),
                             note = item.optString("note", "").ifEmpty { null },
                             addedAt = item.optLong("added", item.optLong("addedAt", System.currentTimeMillis())),
-                            kind = "normal"
+                            kind = "normal",
+                            status = item.optString("status", "").ifEmpty {
+                                if (item.optBoolean("done", false)) "delivered" else ""
+                            }
                         )
                     )
                 }
@@ -73,6 +88,19 @@ object Payload {
                     )
                 )
             }
+        }
+        return out
+    }
+
+    /** Rack labels ride along in the same document; an older document simply has none. */
+    fun parseLabels(raw: String): Map<Int, String> {
+        val out = LinkedHashMap<Int, String>()
+        val root = try { JSONObject(raw) } catch (e: Exception) { return out }
+        val labels = root.optJSONObject("labels") ?: return out
+        labels.keys().forEach { key ->
+            val rack = key.toIntOrNull() ?: return@forEach
+            val value = labels.optString(key, "").trim()
+            if (value.isNotEmpty()) out[rack] = value
         }
         return out
     }

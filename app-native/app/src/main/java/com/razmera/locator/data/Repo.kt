@@ -17,10 +17,67 @@ class Repo(private val context: Context) {
     fun log(): Flow<List<LogEntry>> = db.log().recent()
 
     suspend fun ensureSettings(): Settings = withContext(Dispatchers.IO) {
-        db.settings().get() ?: Settings(
-            storeCode = randomCode(6),
-            deviceName = randomCode(8)
-        ).also { db.settings().save(it) }
+        val existing = db.settings().get()
+        if (existing == null) {
+            val fresh = Settings(storeCode = randomCode(6), deviceName = randomCode(8), labels = withLabel("", 7, SHIPPING_LABEL))
+            db.settings().save(fresh)
+            fresh
+        } else if (!hasLabel(existing.labels, 7)) {
+            // Rack 7 is the shipping / returns rack unless someone names it otherwise.
+            val merged = existing.copy(labels = withLabel(existing.labels, 7, SHIPPING_LABEL))
+            db.settings().save(merged)
+            merged
+        } else {
+            existing
+        }
+    }
+
+    fun labels(settings: Settings?): Map<Int, String> {
+        val raw = settings?.labels ?: return emptyMap()
+        val out = LinkedHashMap<Int, String>()
+        runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { obj ->
+            obj.keys().forEach { key ->
+                val rack = key.toIntOrNull() ?: return@forEach
+                val value = obj.optString(key, "").trim()
+                if (value.isNotEmpty()) out[rack] = value
+            }
+        }
+        return out
+    }
+
+    /** Shipping status for the shipping rack: ready / shipped / returned / delivered. */
+    suspend fun setStatus(person: PersonName, status: String) = withContext(Dispatchers.IO) {
+        db.names().upsert(person.copy(status = status, done = status == "delivered"))
+        db.log().add(LogEntry(action = status.ifEmpty { "status" }, name = person.name, container = person.container))
+        markDirty()
+        saveAll()
+    }
+
+    suspend fun setShippingRack(rack: Int) = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        db.settings().save(settings.copy(shippingRack = rack))
+    }
+
+    suspend fun setLabel(rack: Int, label: String) = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        db.settings().save(settings.copy(labels = withLabel(settings.labels, rack, label.trim()), dirty = true))
+        saveAll()
+    }
+
+    private fun hasLabel(raw: String, rack: Int): Boolean =
+        runCatching { org.json.JSONObject(raw).has(rack.toString()) }.getOrDefault(false)
+
+    private fun withLabel(raw: String, rack: Int, label: String): String {
+        val obj = runCatching { org.json.JSONObject(raw) }.getOrElse { org.json.JSONObject() }
+        obj.put(rack.toString(), label)
+        return obj.toString()
+    }
+
+    private fun mergeLabels(local: String, remote: Map<Int, String>): String {
+        if (remote.isEmpty()) return local
+        var out = local
+        remote.forEach { (rack, label) -> out = withLabel(out, rack, label) }
+        return out
     }
 
     /** First run on a fresh install: bring the names back from the copy in public storage. */
@@ -203,8 +260,16 @@ class Repo(private val context: Context) {
             db.names().clear()
             db.names().upsert(names)
             val settings = ensureSettings()
+            val remoteLabels = Payload.parseLabels(remote.payload ?: "")
             db.settings().save(
-                settings.copy(storeCode = clean, rev = remote.rev, updatedAt = remote.updatedAt, dirty = false, lastSync = System.currentTimeMillis())
+                settings.copy(
+                    storeCode = clean,
+                    rev = remote.rev,
+                    updatedAt = remote.updatedAt,
+                    dirty = false,
+                    lastSync = System.currentTimeMillis(),
+                    labels = mergeLabels(settings.labels, remoteLabels)
+                )
             )
             saveAll()
             Result.success(names.size)
@@ -234,6 +299,7 @@ class Repo(private val context: Context) {
                 }
                 db.settings().save(
                     ensureSettings().copy(
+                        labels = mergeLabels(settings.labels, Payload.parseLabels(remote.payload ?: "")),
                         rev = maxOf(remote.rev, settings.rev),
                         updatedAt = System.currentTimeMillis(),
                         dirty = false,
@@ -252,6 +318,7 @@ class Repo(private val context: Context) {
     suspend fun clearLog() = withContext(Dispatchers.IO) { db.log().clear() }
 
     companion object {
+        const val SHIPPING_LABEL = "الشحن والمرتجعات"
         private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         fun randomCode(length: Int): String = buildString {
             repeat(length) { append(ALPHABET[Random.nextInt(ALPHABET.length)]) }
