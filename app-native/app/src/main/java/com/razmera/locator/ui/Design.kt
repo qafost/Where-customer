@@ -136,19 +136,46 @@ fun LocatorTheme(dark: Boolean, content: @Composable () -> Unit) {
 // ---------------------------------------------------------------- building blocks
 
 @Composable
-fun LargeHeader(title: String, subtitle: String?, trailing: @Composable (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = Space.gutter, end = Space.gutter, top = Space.s, bottom = Space.m),
-        verticalAlignment = Alignment.CenterVertically
+fun LargeHeader(
+    title: String,
+    subtitle: String?,
+    trailing: @Composable (() -> Unit)? = null,
+    actions: (@Composable () -> Unit)? = null
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = Space.gutter, end = Space.gutter, top = Space.m, bottom = Space.s)
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium, color = LocalPalette.current.ink)
-            if (subtitle != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.ink2)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = LocalPalette.current.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalPalette.current.ink2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(Space.s))
+                trailing()
             }
         }
-        if (trailing != null) trailing()
+        if (actions != null) {
+            Spacer(Modifier.height(Space.m))
+            actions()
+        }
     }
 }
 
@@ -268,6 +295,43 @@ fun Pill(text: String, tinted: Boolean = false) {
             style = MaterialTheme.typography.bodySmall,
             color = if (tinted) palette.tint else palette.ink2,
             fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+fun SettingCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val palette = LocalPalette.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.m)
+            .padding(bottom = Space.s)
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.card)
+            .padding(Space.m),
+        verticalArrangement = Arrangement.spacedBy(Space.s)
+    ) {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = palette.ink2)
+        content()
+    }
+}
+
+@Composable
+fun PillButton(text: String, tinted: Boolean = false, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (tinted) palette.tintSoft else palette.card)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (tinted) palette.tint else palette.ink2,
+            maxLines = 1
         )
     }
 }

@@ -11,10 +11,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -24,9 +25,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -39,6 +42,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -51,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.razmera.locator.R
 import com.razmera.locator.data.LogEntry
 import com.razmera.locator.data.PersonName
+import com.razmera.locator.data.LocatorRepo
 import com.razmera.locator.data.Repo
 import com.razmera.locator.data.Settings
 import kotlinx.coroutines.launch
@@ -58,7 +63,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Tab(val label: String, val icon: Int) {
+internal enum class Tab(val label: String, val icon: Int) {
     Search("بحث", R.drawable.ic_search),
     Containers("الراكات", R.drawable.ic_box),
     Log("السجل", R.drawable.ic_clock),
@@ -71,7 +76,7 @@ private fun timeText(at: Long): String =
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
+fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     var tab by remember { mutableStateOf(Tab.Search) }
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
@@ -91,12 +96,14 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
     val containerCount = settings?.containerCount ?: 13
     val rackLabels = repo.labels(settings)
     val palette = LocalPalette.current
-    val keyboardOpen = WindowInsets.isImeVisible
+    val density = LocalDensity.current
+    val keyboardOpen = WindowInsets.ime.getBottom(density) > 0
 
-    Box(Modifier.fillMaxSize().background(palette.bg)) {
+    Column(Modifier.fillMaxSize().background(palette.bg)) {
         Box(
             Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .pointerInput(tab, openContainer) {
                     var drag = 0f
                     detectHorizontalDragGestures(
@@ -152,7 +159,7 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
                     total = total,
                     labels = rackLabels,
                     onOpen = { openContainer = it },
-                    onAddRack = { scope.launch { repo.addRack() } },
+                    onAddRack = { scope.launch { repo.addRack(containerCount + 1) } },
                     onOpenLog = { tab = Tab.Log }
                 )
                 tab == Tab.Log -> LogScreen(repo, scope)
@@ -164,8 +171,7 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
             FloatingTabBar(
                 current = if (openContainer != null) Tab.Containers else tab,
                 onSelect = { tab = it; openContainer = null },
-                onAdd = { showAdd = true },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                onAdd = { showAdd = true }
             )
         }
     }
@@ -184,7 +190,7 @@ fun LocatorApp(repo: Repo, dark: Boolean, onToggleTheme: () -> Unit) {
 }
 
 @Composable
-private fun FloatingTabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier) {
+internal fun FloatingTabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val tabs = listOf(Tab.Search, Tab.Containers, Tab.Log, Tab.Sync)
     Row(
@@ -257,8 +263,8 @@ private fun FloatingTabBar(current: Tab, onSelect: (Tab) -> Unit, onAdd: () -> U
 // ---------------------------------------------------------------- search
 
 @Composable
-private fun SearchScreen(
-    repo: Repo,
+internal fun SearchScreen(
+    repo: LocatorRepo,
     query: String,
     onQuery: (String) -> Unit,
     results: List<PersonName>,
@@ -442,7 +448,7 @@ private fun SearchScreen(
                 EmptyNote("مفيش حد بالبحث ده", "جرّب اسم تاني، أو رقم الراك، أو كلمة من الملاحظة.")
             } else {
                 CardBox {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 150.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(sorted, key = { it.id }) { person ->
                             PersonRow(
                                 person = person,
@@ -462,7 +468,7 @@ private fun SearchScreen(
 }
 
 @Composable
-private fun PersonRow(
+internal fun PersonRow(
     person: PersonName,
     query: String,
     staleDays: Int,
@@ -522,9 +528,9 @@ private fun paletteOf() = LocalPalette.current
 // ---------------------------------------------------------------- containers
 
 @Composable
-private fun ContainersScreen(
+internal fun ContainersScreen(
     count: Int,
-    repo: Repo,
+    repo: LocatorRepo,
     total: Int,
     onOpen: (Int) -> Unit,
     onAddRack: () -> Unit,
@@ -532,6 +538,9 @@ private fun ContainersScreen(
     labels: Map<Int, String>
 ) {
     val palette = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var adding by remember { mutableStateOf(false) }
+    var rackNumber by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         LargeHeader(
             title = "الراكات",
@@ -553,7 +562,10 @@ private fun ContainersScreen(
                     Modifier
                         .clip(RoundedCornerShape(50))
                         .background(palette.ink)
-                        .clickable { onAddRack() }
+                        .clickable {
+                            adding = true
+                            scope.launch { rackNumber = repo.firstFreeRack().toString() }
+                        }
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -565,7 +577,7 @@ private fun ContainersScreen(
         )
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 150.dp),
+            contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
@@ -582,6 +594,52 @@ private fun ContainersScreen(
                 )
             }
         }
+    }
+
+    if (adding) {
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("راك جديد") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Text("اكتب رقم الراك اللي عايزه.", style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.searchBg)
+                            .padding(horizontal = Space.m),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = rackNumber,
+                            onValueChange = { value -> rackNumber = value.filter { it.isDigit() }.take(3) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Text(
+                    "أضف",
+                    color = palette.tint,
+                    modifier = Modifier.clickable {
+                        val value = rackNumber.toIntOrNull()
+                        if (value != null && value > 0) {
+                            onAddRack()
+                            scope.launch { repo.addRack(value) }
+                            adding = false
+                        }
+                    }.padding(Space.s)
+                )
+            },
+            dismissButton = {
+                Text("إلغاء", modifier = Modifier.clickable { adding = false }.padding(Space.s))
+            }
+        )
     }
 }
 
@@ -640,8 +698,8 @@ private fun ContainerTile(number: Int, size: Int, doneCount: Int, label: String,
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ContainerScreen(
-    repo: Repo,
+internal fun ContainerScreen(
+    repo: LocatorRepo,
     number: Int,
     rackCount: Int,
     staleDays: Int,
@@ -660,6 +718,7 @@ private fun ContainerScreen(
     val selected = remember { mutableStateListOf<String>() }
     var moveTo by remember { mutableStateOf<Boolean>(false) }
     var editingLabel by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var labelText by remember { mutableStateOf(label) }
 
     val shown = when (filter) {
@@ -688,51 +747,19 @@ private fun ContainerScreen(
             title = "راك $number",
             subtitle = if (label.isEmpty()) "${names.size} اسم · $delivered استلم"
             else "$label · ${names.size} اسم · $delivered استلم",
-            trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.card)
-                            .clickable { labelText = label; editingLabel = true }
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) { Text("لافتة", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.tintSoft)
-                            .clickable { onMakeShipping() }
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) {
-                        Text(
-                            "شحن ومرتجعات",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.tint
-                        )
+            actions = {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s)
+                ) {
+                    PillButton("رجوع") { onBack() }
+                    PillButton("لافتة") { labelText = label; editingLabel = true }
+                    PillButton("شحن ومرتجعات", tinted = true) { onMakeShipping() }
+                    PillButton(if (selecting) "إلغاء" else "تحديد") {
+                        selecting = !selecting
+                        selected.clear()
                     }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.card)
-                            .clickable {
-                                selecting = !selecting
-                                selected.clear()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) {
-                        Text(
-                            if (selecting) "إلغاء" else "تحديد",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.ink2
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.card)
-                            .clickable { onBack() }
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) { Text("رجوع", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
+                    PillButton("حذف الراك") { confirmDelete = true }
                 }
             }
         )
@@ -774,7 +801,7 @@ private fun ContainerScreen(
             )
         } else {
             CardBox {
-                LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 220.dp else 150.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 96.dp else 24.dp)) {
                     items(shown, key = { it.id }) { person ->
                         val isSelected = selected.contains(person.id)
                         PersonRow(
@@ -821,6 +848,26 @@ private fun ContainerScreen(
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("حذف راك $number؟") },
+            text = { Text("هيتشال ${names.size} اسم فيه، والراكات اللي بعده هتترقّم من جديد. الحذف بيتزامن مع باقي الأجهزة.") },
+            confirmButton = {
+                Text("احذف", color = NotDoneRed, modifier = Modifier.clickable {
+                    confirmDelete = false
+                    scope.launch {
+                        repo.deleteRack(number)
+                        onBack()
+                    }
+                }.padding(Space.s))
+            },
+            dismissButton = {
+                Text("إلغاء", modifier = Modifier.clickable { confirmDelete = false }.padding(Space.s))
+            }
+        )
     }
 
     if (editingLabel) {
@@ -929,8 +976,8 @@ private fun stateColour(state: String): Color = when (state) {
 }
 
 @Composable
-private fun ShippingRackScreen(
-    repo: Repo,
+internal fun ShippingRackScreen(
+    repo: LocatorRepo,
     number: Int,
     label: String,
     staleDays: Int,
@@ -1001,7 +1048,7 @@ private fun ShippingRackScreen(
             )
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 150.dp),
+                contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(Space.s)
             ) {
                 items(shown, key = { it.id }) { person ->
@@ -1131,7 +1178,7 @@ private fun ShippingCard(
 // ---------------------------------------------------------------- log
 
 @Composable
-private fun LogScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope) {
+internal fun LogScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineScope) {
     val palette = LocalPalette.current
     val rows by repo.log().collectAsState(initial = emptyList())
     Column(Modifier.fillMaxSize()) {
@@ -1154,7 +1201,7 @@ private fun LogScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope) {
             EmptyNote("السجل فاضي", "كل إضافة أو حذف أو مزامنة بتتسجل هنا.")
         } else {
             CardBox {
-                LazyColumn(contentPadding = PaddingValues(bottom = 150.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(rows, key = { it.id }) { entry ->
                         LogRow(entry)
                         if (entry != rows.last()) ThinDivider()
@@ -1191,7 +1238,7 @@ private fun actionLabel(action: String): String = when (action) {
 // ---------------------------------------------------------------- sync
 
 @Composable
-private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, context: Context) {
+internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineScope, context: Context) {
     val palette = LocalPalette.current
     val settings by repo.settings().collectAsState(initial = null)
     var code by remember { mutableStateOf("") }
@@ -1201,141 +1248,127 @@ private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, con
     val s: Settings? = settings
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        LargeHeader(
-            title = "المزامنة",
-            subtitle = "آخر مزامنة · ${timeText(s?.lastSync ?: 0L)}"
-        )
-        CardBox {
-            RowItem(
-                leading = { Avatar("", square = true, tinted = true) },
-                title = s?.storeCode?.ifEmpty { "—" } ?: "—",
-                subtitle = "كود المتجر · اضغط للنسخ",
-                trailing = { Pill("نسخ") },
-                onClick = {
-                    val c = s?.storeCode ?: return@RowItem
+        LargeHeader(title = "المزامنة", subtitle = "آخر مزامنة · ${timeText(s?.lastSync ?: 0L)}")
+
+        SettingCard("كود المتجر") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    s?.storeCode?.ifEmpty { "—" } ?: "—",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f)
+                )
+                PillButton("نسخ") {
+                    val current = s?.storeCode ?: return@PillButton
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("كود المتجر", c))
+                    cm.setPrimaryClip(ClipData.newPlainText("كود المتجر", current))
                     Toast.makeText(context, "اتنسخ", Toast.LENGTH_SHORT).show()
                 }
-            )
+            }
         }
 
-        SectionLabel("اربط بجهاز تاني")
-        Box(Modifier.padding(horizontal = Space.m)) {
+        SettingCard("اربط بجهاز تاني") {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.card)
-                    .padding(horizontal = Space.gutter),
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.searchBg)
+                    .padding(horizontal = Space.m),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (code.isEmpty()) {
+                    Text("كود المتجر (6 حروف)", style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
+                }
                 androidx.compose.foundation.text.BasicTextField(
                     value = code,
-                    onValueChange = { v -> code = v.uppercase().filter { it.isLetterOrDigit() }.take(6) },
+                    onValueChange = { value -> code = value.uppercase().filter { it.isLetterOrDigit() }.take(6) },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
                     modifier = Modifier.weight(1f)
                 )
-                if (code.isEmpty()) Text("كود المتجر (6 حروف)", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
             }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.m),
-            horizontalArrangement = Arrangement.spacedBy(Space.s)
-        ) {
-            Box(Modifier.weight(1f)) {
-                PrimaryButton("اربط", enabled = !busy && code.length == 6) {
-                    busy = true
-                    scope.launch {
-                        val r = repo.join(code)
-                        status = r.fold({ "تم الربط: $it اسم" }, { it.message ?: "فشل الربط" })
-                        busy = false
-                    }
-                }
-            }
-            Box(Modifier.weight(1f)) {
-                GhostButton("زامن دلوقتي", enabled = !busy) {
-                    busy = true
-                    scope.launch {
-                        val r = repo.sync()
-                        status = r.fold({ "اتزامن: $it اسم" }, { it.message ?: "فشلت المزامنة" })
-                        busy = false
-                    }
-                }
-            }
-        }
-        if (status.isNotEmpty()) {
-            Text(
-                status,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.ink,
-                modifier = Modifier.padding(horizontal = Space.gutter)
-            )
-        }
-
-        SectionLabel("تنبيه الأسماء القديمة")
-        CardBox {
-            RowItem(
-                leading = { Avatar("", square = true) },
-                title = if ((s?.staleDays ?: 0) > 0) "تنبيه بعد ${s?.staleDays} يوم" else "التنبيه مقفول",
-                subtitle = "بيفكرك بالأسماء اللي عدّت ومحدش علّمها استلم",
-                trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        listOf(0 to "قفل", 7 to "7", 14 to "14", 30 to "30").forEach { (days, label) ->
-                            val active = (s?.staleDays ?: 0) == days
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (active) palette.ink else palette.searchBg)
-                                    .clickable { scope.launch { repo.setStaleDays(days) } }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) palette.bg else palette.ink2
-                                )
-                            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Box(Modifier.weight(1f)) {
+                    PrimaryButton("اربط", enabled = !busy && code.length == 6) {
+                        busy = true
+                        scope.launch {
+                            val result = repo.join(code)
+                            status = result.fold({ "تم الربط: $it اسم" }, { it.message ?: "فشل الربط" })
+                            busy = false
                         }
                     }
                 }
-            )
+                Box(Modifier.weight(1f)) {
+                    GhostButton("زامن دلوقتي", enabled = !busy) {
+                        busy = true
+                        scope.launch {
+                            val result = repo.sync()
+                            status = result.fold({ "اتزامن: $it اسم" }, { it.message ?: "فشلت المزامنة" })
+                            busy = false
+                        }
+                    }
+                }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (status.isNotEmpty()) {
+                Text(status, style = MaterialTheme.typography.bodySmall, color = palette.ink)
+            }
         }
 
-        SectionLabel("النسخة الاحتياطية")
-        CardBox {
-            RowItem(
-                leading = { Avatar("", square = true) },
-                title = if (hasBackup) "في نسخة على التليفون" else "لسه مفيش نسخة",
-                subtitle = "Download/WhereCustomer"
+        SettingCard("تنبيه الأسماء القديمة") {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                listOf(0 to "قفل", 7 to "7 أيام", 14 to "14 يوم", 30 to "30 يوم").forEach { (days, label) ->
+                    val active = (s?.staleDays ?: 0) == days
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) palette.ink else palette.searchBg)
+                            .clickable { scope.launch { repo.setStaleDays(days) } }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (active) palette.bg else palette.ink2,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        SettingCard("النسخة الاحتياطية") {
+            Text(
+                if (hasBackup) "في نسخة محفوظة في Download/WhereCustomer" else "لسه مفيش نسخة على التليفون",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
             )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.m),
-            horizontalArrangement = Arrangement.spacedBy(Space.s)
-        ) {
-            Box(Modifier.weight(1f)) {
-                GhostButton("اعمل نسخة") {
-                    scope.launch {
-                        repo.saveAll()
-                        hasBackup = repo.backupExists()
-                        status = "اتعملت نسخة احتياطية"
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Box(Modifier.weight(1f)) {
+                    GhostButton("اعمل نسخة") {
+                        scope.launch {
+                            repo.saveAll()
+                            hasBackup = repo.backupExists()
+                            status = "اتعملت نسخة احتياطية"
+                        }
                     }
                 }
-            }
-            Box(Modifier.weight(1f)) {
-                GhostButton("استعادة", enabled = hasBackup) {
-                    scope.launch {
-                        val n = repo.restoreNow()
-                        status = if (n >= 0) "اترجعت $n اسم" else "مفيش نسخة تترجع"
-                        hasBackup = repo.backupExists()
+                Box(Modifier.weight(1f)) {
+                    GhostButton("استعادة", enabled = hasBackup) {
+                        scope.launch {
+                            val count = repo.restoreNow()
+                            status = if (count >= 0) "اترجعت $count اسم" else "مفيش نسخة تترجع"
+                            hasBackup = repo.backupExists()
+                        }
                     }
                 }
             }
         }
-        Box(Modifier.padding(horizontal = Space.m)) {
+
+        SettingCard("تصدير") {
             GhostButton("تصدير الأسماء") {
                 scope.launch {
                     val list = repo.allNames().sortedWith(compareBy({ it.container }, { it.name }))
@@ -1348,13 +1381,15 @@ private fun SyncScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, con
                 }
             }
         }
+
+        Spacer(Modifier.height(Space.l))
     }
 }
 
 // ---------------------------------------------------------------- import
 
 @Composable
-private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, containerCount: Int) {
+private fun ImportScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineScope, containerCount: Int) {
     val palette = LocalPalette.current
     var text by remember { mutableStateOf("") }
     var container by remember { mutableStateOf(1) }
@@ -1424,7 +1459,7 @@ private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, c
         if (status.isNotEmpty()) {
             Text(status, style = MaterialTheme.typography.bodyMedium, color = palette.ink, modifier = Modifier.padding(horizontal = Space.gutter))
         }
-        Spacer(Modifier.height(150.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -1432,7 +1467,7 @@ private fun ImportScreen(repo: Repo, scope: kotlinx.coroutines.CoroutineScope, c
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddSheet(repo: Repo, count: Int, onClose: () -> Unit) {
+private fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit) {
     val palette = LocalPalette.current
     var text by remember { mutableStateOf("") }
     var container by remember { mutableStateOf(1) }
@@ -1502,7 +1537,7 @@ private fun AddSheet(repo: Repo, count: Int, onClose: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomerSheet(repo: Repo, person: PersonName, rackCount: Int, onClose: () -> Unit) {
+internal fun CustomerSheet(repo: LocatorRepo, person: PersonName, rackCount: Int, onClose: () -> Unit) {
     val palette = LocalPalette.current
     var name by remember { mutableStateOf(person.name) }
     var rack by remember { mutableStateOf(person.container.coerceAtLeast(1)) }

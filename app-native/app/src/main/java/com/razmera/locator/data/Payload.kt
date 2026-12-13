@@ -5,6 +5,26 @@ import org.json.JSONObject
 
 /** The store document format, shared with the WebView release so both read the same data. */
 object Payload {
+    /** `added` arrives as millis, seconds or an ISO string depending on who wrote the document. */
+    private fun readTime(item: JSONObject, key: String): Long {
+        val raw = item.opt(key) ?: return 0L
+        val number = when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.trim().toLongOrNull()
+            else -> null
+        }
+        if (number != null) return if (number < 10_000_000_000L) number * 1000L else number
+        val text = raw as? String ?: return 0L
+        val patterns = listOf("yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd")
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                java.text.SimpleDateFormat(pattern, java.util.Locale.US).parse(text)?.time
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return 0L
+    }
+
     fun build(names: List<PersonName>, settings: Settings): String {
         val numbers = JSONArray()
         for (i in 1..settings.containerCount) numbers.put(i)
@@ -62,7 +82,9 @@ object Payload {
                             container = c + 1,
                             done = item.optBoolean("done", false),
                             note = item.optString("note", "").ifEmpty { null },
-                            addedAt = item.optLong("added", item.optLong("addedAt", System.currentTimeMillis())),
+                            addedAt = readTime(item, "added").takeIf { it > 0L }
+                                ?: readTime(item, "addedAt").takeIf { it > 0L }
+                                ?: System.currentTimeMillis(),
                             kind = "normal",
                             status = item.optString("status", "").ifEmpty {
                                 if (item.optBoolean("done", false)) "delivered" else ""
@@ -83,7 +105,7 @@ object Payload {
                         id = "ship:" + name,
                         name = name,
                         container = 0,
-                        addedAt = item.optLong("added", System.currentTimeMillis()),
+                        addedAt = readTime(item, "added").takeIf { it > 0L } ?: System.currentTimeMillis(),
                         kind = item.optString("kind", "ship")
                     )
                 )

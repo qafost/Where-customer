@@ -6,17 +6,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
-class Repo(private val context: Context) {
+class Repo(private val context: Context) : LocatorRepo {
     private val db = AppDb.get(context)
     private val sync = SyncClient()
 
-    fun search(query: String): Flow<List<PersonName>> = db.names().search(query.trim())
-    fun inContainer(number: Int): Flow<List<PersonName>> = db.names().inContainer(number)
-    fun count(): Flow<Int> = db.names().count()
-    fun settings(): Flow<Settings?> = db.settings().flow()
-    fun log(): Flow<List<LogEntry>> = db.log().recent()
+    override fun search(query: String): Flow<List<PersonName>> = db.names().search(query.trim())
+    override fun inContainer(number: Int): Flow<List<PersonName>> = db.names().inContainer(number)
+    override fun count(): Flow<Int> = db.names().count()
+    override fun settings(): Flow<Settings?> = db.settings().flow()
+    override fun log(): Flow<List<LogEntry>> = db.log().recent()
 
-    suspend fun ensureSettings(): Settings = withContext(Dispatchers.IO) {
+    override suspend fun ensureSettings(): Settings = withContext(Dispatchers.IO) {
         val existing = db.settings().get()
         if (existing == null) {
             val fresh = Settings(storeCode = randomCode(6), deviceName = randomCode(8), labels = withLabel("", 7, SHIPPING_LABEL))
@@ -32,7 +32,7 @@ class Repo(private val context: Context) {
         }
     }
 
-    fun labels(settings: Settings?): Map<Int, String> {
+    override fun labels(settings: Settings?): Map<Int, String> {
         val raw = settings?.labels ?: return emptyMap()
         val out = LinkedHashMap<Int, String>()
         runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { obj ->
@@ -46,19 +46,19 @@ class Repo(private val context: Context) {
     }
 
     /** Shipping status for the shipping rack: ready / shipped / returned / delivered. */
-    suspend fun setStatus(person: PersonName, status: String) = withContext(Dispatchers.IO) {
+    override suspend fun setStatus(person: PersonName, status: String) = withContext(Dispatchers.IO) {
         db.names().upsert(person.copy(status = status, done = status == "delivered"))
         db.log().add(LogEntry(action = status.ifEmpty { "status" }, name = person.name, container = person.container))
         markDirty()
         saveAll()
     }
 
-    suspend fun setShippingRack(rack: Int) = withContext(Dispatchers.IO) {
+    override suspend fun setShippingRack(rack: Int) = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
         db.settings().save(settings.copy(shippingRack = rack))
     }
 
-    suspend fun setLabel(rack: Int, label: String) = withContext(Dispatchers.IO) {
+    override suspend fun setLabel(rack: Int, label: String) = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
         db.settings().save(settings.copy(labels = withLabel(settings.labels, rack, label.trim()), dirty = true))
         saveAll()
@@ -81,7 +81,7 @@ class Repo(private val context: Context) {
     }
 
     /** First run on a fresh install: bring the names back from the copy in public storage. */
-    suspend fun restoreFromBackupIfEmpty(): Int = withContext(Dispatchers.IO) {
+    override suspend fun restoreFromBackupIfEmpty(): Int = withContext(Dispatchers.IO) {
         if (db.names().all().isNotEmpty()) return@withContext 0
         val raw = Backup.load(context) ?: return@withContext 0
         val parsed = Payload.parse(raw)
@@ -90,19 +90,62 @@ class Repo(private val context: Context) {
         parsed.size
     }
 
-    fun backupExists(): Boolean = Backup.exists(context)
+    override fun backupExists(): Boolean = Backup.exists(context)
 
     /** "+ راك جديد": one more rack, kept in settings and in the synced payload. */
-    suspend fun addRack(): Int = withContext(Dispatchers.IO) {
+    /** Adds a rack, growing the range when the number is past the end. */
+    override suspend fun addRack(number: Int): Int = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
-        val next = settings.containerCount + 1
+        val target = number.coerceAtLeast(1)
+        val next = maxOf(settings.containerCount, target)
         db.settings().save(settings.copy(containerCount = next, dirty = true))
+        db.log().add(LogEntry(action = "add", name = "راك $target"))
         saveAll()
-        next
+        target
+    }
+
+    /** First rack number with no names in it. */
+    override suspend fun firstFreeRack(): Int = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        val used = db.names().all().map { it.container }.toSet()
+        (1..settings.containerCount + 1).firstOrNull { it !in used } ?: (settings.containerCount + 1)
+    }
+
+    /** Deletes a rack: its names go, racks after it shift down so numbering stays tight. */
+    override suspend fun deleteRack(number: Int): Int = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        val victims = db.names().all().filter { it.container == number }
+        victims.forEach { db.names().delete(it.id) }
+        db.names().all().filter { it.container > number }.forEach { person ->
+            db.names().delete(person.id)
+            db.names().upsert(person.copy(id = "n:" + person.name + "#" + (person.container - 1), container = person.container - 1))
+        }
+        val labels = runCatching { org.json.JSONObject(settings.labels) }.getOrNull()
+        if (labels != null) {
+            val rebuilt = org.json.JSONObject()
+            labels.keys().forEach { key ->
+                val rack = key.toIntOrNull() ?: return@forEach
+                if (rack == number) return@forEach
+                val shifted = if (rack > number) rack - 1 else rack
+                rebuilt.put(shifted.toString(), labels.optString(key, ""))
+            }
+            db.settings().save(ensureSettings().copy(labels = rebuilt.toString()))
+        }
+        db.settings().save(
+            ensureSettings().copy(
+                containerCount = (settings.containerCount - 1).coerceAtLeast(1),
+                shippingRack = if (settings.shippingRack >= number) (settings.shippingRack - 1).coerceAtLeast(1) else settings.shippingRack,
+                dirty = true
+            )
+        )
+        db.log().add(LogEntry(action = "delete", name = "راك $number"))
+        markDirty()
+        saveAll()
+        victims.size
     }
 
     /** One save for the customer sheet: name, rack and status together. */
-    suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean) = withContext(Dispatchers.IO) {
         val clean = name.trim().ifEmpty { person.name }
         db.names().delete(person.id)
         db.names().upsert(
@@ -121,7 +164,7 @@ class Repo(private val context: Context) {
         saveAll()
     }
 
-    suspend fun removeMany(people: List<PersonName>) = withContext(Dispatchers.IO) {
+    override suspend fun removeMany(people: List<PersonName>) = withContext(Dispatchers.IO) {
         if (people.isEmpty()) return@withContext
         people.forEach { db.names().delete(it.id) }
         db.log().add(LogEntry(action = "delete", name = "${people.size} أسماء"))
@@ -129,7 +172,7 @@ class Repo(private val context: Context) {
         saveAll()
     }
 
-    suspend fun moveMany(people: List<PersonName>, rack: Int) = withContext(Dispatchers.IO) {
+    override suspend fun moveMany(people: List<PersonName>, rack: Int) = withContext(Dispatchers.IO) {
         if (people.isEmpty()) return@withContext
         people.forEach { person ->
             if (person.container != rack) {
@@ -143,7 +186,7 @@ class Repo(private val context: Context) {
     }
 
     /** "حذف كل اللي اتسلم": inside one rack, or everywhere when rack is null. */
-    suspend fun deleteDelivered(rack: Int?): Int = withContext(Dispatchers.IO) {
+    override suspend fun deleteDelivered(rack: Int?): Int = withContext(Dispatchers.IO) {
         val victims = db.names().all().filter { it.done && (rack == null || it.container == rack) }
         victims.forEach { db.names().delete(it.id) }
         if (victims.isNotEmpty()) {
@@ -154,21 +197,21 @@ class Repo(private val context: Context) {
         victims.size
     }
 
-    suspend fun setStaleDays(days: Int) = withContext(Dispatchers.IO) {
+    override suspend fun setStaleDays(days: Int) = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
         db.settings().save(settings.copy(staleDays = days))
     }
 
     /** Names added more than [days] days ago that nobody has marked as delivered. */
-    suspend fun countStale(days: Int): Int = withContext(Dispatchers.IO) {
+    override suspend fun countStale(days: Int): Int = withContext(Dispatchers.IO) {
         if (days <= 0) return@withContext 0
         val cutoff = System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L
         db.names().all().count { !it.done && it.addedAt < cutoff }
     }
 
-    suspend fun allNames(): List<PersonName> = withContext(Dispatchers.IO) { db.names().all() }
+    override suspend fun allNames(): List<PersonName> = withContext(Dispatchers.IO) { db.names().all() }
 
-    suspend fun rename(person: PersonName, name: String) = withContext(Dispatchers.IO) {
+    override suspend fun rename(person: PersonName, name: String) = withContext(Dispatchers.IO) {
         val clean = name.trim()
         if (clean.isEmpty() || clean == person.name) return@withContext
         db.names().delete(person.id)
@@ -178,14 +221,14 @@ class Repo(private val context: Context) {
         saveAll()
     }
 
-    suspend fun remove(person: PersonName) = withContext(Dispatchers.IO) {
+    override suspend fun remove(person: PersonName) = withContext(Dispatchers.IO) {
         db.names().delete(person.id)
         db.log().add(LogEntry(action = "delete", name = person.name, container = person.container))
         markDirty()
         saveAll()
     }
 
-    suspend fun move(person: PersonName, rack: Int) = withContext(Dispatchers.IO) {
+    override suspend fun move(person: PersonName, rack: Int) = withContext(Dispatchers.IO) {
         if (rack == person.container) return@withContext
         db.names().delete(person.id)
         db.names().upsert(person.copy(id = "n:" + person.name + "#" + rack, container = rack))
@@ -195,7 +238,7 @@ class Repo(private val context: Context) {
     }
 
     /** استلم / ما استلم, stored locally and pushed on the next sync. */
-    suspend fun setDone(person: PersonName, done: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun setDone(person: PersonName, done: Boolean) = withContext(Dispatchers.IO) {
         db.names().upsert(person.copy(done = done))
         db.log().add(LogEntry(action = if (done) "done" else "undone", name = person.name, container = person.container))
         markDirty()
@@ -203,7 +246,7 @@ class Repo(private val context: Context) {
     }
 
     /** Restore the copy in public storage even when the database already has names. */
-    suspend fun restoreNow(): Int = withContext(Dispatchers.IO) {
+    override suspend fun restoreNow(): Int = withContext(Dispatchers.IO) {
         val raw = Backup.load(context) ?: return@withContext -1
         val parsed = Payload.parse(raw)
         if (parsed.isEmpty()) return@withContext -1
@@ -213,12 +256,12 @@ class Repo(private val context: Context) {
         parsed.size
     }
 
-    suspend fun saveAll() = withContext(Dispatchers.IO) {
+    override suspend fun saveAll() = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
         Backup.save(context, Payload.build(db.names().all(), settings))
     }
 
-    suspend fun addName(name: String, container: Int) = withContext(Dispatchers.IO) {
+    override suspend fun addName(name: String, container: Int) = withContext(Dispatchers.IO) {
         val clean = name.trim()
         if (clean.isEmpty()) return@withContext
         db.names().upsert(PersonName(id = "n:" + clean + "#" + container, name = clean, container = container))
@@ -227,7 +270,7 @@ class Repo(private val context: Context) {
         saveAll()
     }
 
-    suspend fun addMany(text: String, container: Int): Int = withContext(Dispatchers.IO) {
+    override suspend fun addMany(text: String, container: Int): Int = withContext(Dispatchers.IO) {
         val rows = text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }
         val items = rows.map { PersonName(id = "n:" + it + "#" + container, name = it, container = container) }
         if (items.isNotEmpty()) {
@@ -239,7 +282,7 @@ class Repo(private val context: Context) {
         items.size
     }
 
-    suspend fun delete(id: String) = withContext(Dispatchers.IO) {
+    override suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         db.names().delete(id)
         markDirty()
         saveAll()
@@ -250,7 +293,7 @@ class Repo(private val context: Context) {
         db.settings().save(settings.copy(dirty = true, updatedAt = System.currentTimeMillis()))
     }
 
-    suspend fun join(code: String): Result<Int> = withContext(Dispatchers.IO) {
+    override suspend fun join(code: String): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val clean = code.uppercase().replace(Regex("[^A-Z0-9]"), "").take(6)
             if (clean.length != 6) return@withContext Result.failure(IllegalArgumentException("الكود 6 حروف"))
@@ -278,7 +321,7 @@ class Repo(private val context: Context) {
         }
     }
 
-    suspend fun sync(): Result<Int> = withContext(Dispatchers.IO) {
+    override suspend fun sync(): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val settings = ensureSettings()
             if (settings.storeCode.isBlank()) return@withContext Result.failure(IllegalStateException("مفيش كود متجر"))
@@ -315,7 +358,7 @@ class Repo(private val context: Context) {
         }
     }
 
-    suspend fun clearLog() = withContext(Dispatchers.IO) { db.log().clear() }
+    override suspend fun clearLog() = withContext(Dispatchers.IO) { db.log().clear() }
 
     companion object {
         const val SHIPPING_LABEL = "الشحن والمرتجعات"
