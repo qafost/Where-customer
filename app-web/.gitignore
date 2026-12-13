@@ -1,0 +1,5 @@
+keys/
+assets/firebase-key.js
+*.apk
+*.idsig
+google-services*.json

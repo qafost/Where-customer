@@ -1,0 +1,81 @@
+package com.razmera.locator.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The store document format, shared with the WebView release so both read the same data. */
+object Payload {
+    fun build(names: List<PersonName>, settings: Settings): String {
+        val numbers = JSONArray()
+        for (i in 1..settings.containerCount) numbers.put(i)
+        val containers = JSONArray()
+        for (c in 1..settings.containerCount) {
+            val bucket = JSONArray()
+            names.filter { it.container == c && it.kind == "normal" }.forEach { n ->
+                bucket.put(JSONObject().put("name", n.name).put("added", n.addedAt).put("done", n.done).put("note", n.note ?: ""))
+            }
+            containers.put(bucket)
+        }
+        val ship = JSONArray()
+        names.filter { it.kind != "normal" }.forEach { n ->
+            ship.put(JSONObject().put("name", n.name).put("kind", n.kind).put("added", n.addedAt))
+        }
+        return JSONObject()
+            .put("app", "container-finder")
+            .put("version", 3)
+            .put("numbers", numbers)
+            .put("containers", containers)
+            .put("ship", ship)
+            .put("limit", settings.limitPerContainer)
+            .put("log", JSONArray())
+            .toString()
+    }
+
+    /** Reads both the old "containers" layout and the newer "slots" one. */
+    fun parse(raw: String): List<PersonName> {
+        val out = ArrayList<PersonName>()
+        val root = try { JSONObject(raw) } catch (e: Exception) { return out }
+        val containers = root.optJSONArray("containers") ?: root.optJSONArray("slots")
+        if (containers != null) {
+            for (c in 0 until containers.length()) {
+                val bucket = containers.optJSONArray(c) ?: continue
+                for (i in 0 until bucket.length()) {
+                    val item = bucket.optJSONObject(i) ?: continue
+                    val name = item.optString("name", item.optString("n", "")).trim()
+                    if (name.isEmpty()) continue
+                    out.add(
+                        PersonName(
+                            id = item.optString("id", name + "#" + (c + 1)),
+                            name = name,
+                            container = c + 1,
+                            done = item.optBoolean("done", false),
+                            note = item.optString("note", "").ifEmpty { null },
+                            addedAt = item.optLong("added", item.optLong("addedAt", System.currentTimeMillis())),
+                            kind = "normal"
+                        )
+                    )
+                }
+            }
+        }
+        val ship = root.optJSONArray("ship")
+        if (ship != null) {
+            for (i in 0 until ship.length()) {
+                val item = ship.optJSONObject(i) ?: continue
+                val name = item.optString("name", "").trim()
+                if (name.isEmpty()) continue
+                out.add(
+                    PersonName(
+                        id = "ship:" + name,
+                        name = name,
+                        container = 0,
+                        addedAt = item.optLong("added", System.currentTimeMillis()),
+                        kind = item.optString("kind", "ship")
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    fun countNames(raw: String): Int = parse(raw).size
+}

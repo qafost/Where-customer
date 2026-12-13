@@ -1,0 +1,137 @@
+package com.razmera.locator.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import kotlin.random.Random
+
+class Repo(private val context: Context) {
+    private val db = AppDb.get(context)
+    private val sync = SyncClient()
+
+    fun search(query: String): Flow<List<PersonName>> = db.names().search(query.trim())
+    fun inContainer(number: Int): Flow<List<PersonName>> = db.names().inContainer(number)
+    fun count(): Flow<Int> = db.names().count()
+    fun settings(): Flow<Settings?> = db.settings().flow()
+    fun log(): Flow<List<LogEntry>> = db.log().recent()
+
+    suspend fun ensureSettings(): Settings = withContext(Dispatchers.IO) {
+        db.settings().get() ?: Settings(
+            storeCode = randomCode(6),
+            deviceName = randomCode(8)
+        ).also { db.settings().save(it) }
+    }
+
+    /** First run on a fresh install: bring the names back from the copy in public storage. */
+    suspend fun restoreFromBackupIfEmpty(): Int = withContext(Dispatchers.IO) {
+        if (db.names().all().isNotEmpty()) return@withContext 0
+        val raw = Backup.load(context) ?: return@withContext 0
+        val parsed = Payload.parse(raw)
+        if (parsed.isEmpty()) return@withContext 0
+        db.names().upsert(parsed)
+        parsed.size
+    }
+
+    suspend fun saveAll() = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        Backup.save(context, Payload.build(db.names().all(), settings))
+    }
+
+    suspend fun addName(name: String, container: Int) = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return@withContext
+        db.names().upsert(PersonName(id = "n:" + clean + "#" + container, name = clean, container = container))
+        db.log().add(LogEntry(action = "add", name = clean, container = container))
+        markDirty()
+        saveAll()
+    }
+
+    suspend fun addMany(text: String, container: Int): Int = withContext(Dispatchers.IO) {
+        val rows = text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }
+        val items = rows.map { PersonName(id = "n:" + it + "#" + container, name = it, container = container) }
+        if (items.isNotEmpty()) {
+            db.names().upsert(items)
+            db.log().add(LogEntry(action = "add", name = "${items.size} أسماء", container = container))
+            markDirty()
+            saveAll()
+        }
+        items.size
+    }
+
+    suspend fun delete(id: String) = withContext(Dispatchers.IO) {
+        db.names().delete(id)
+        markDirty()
+        saveAll()
+    }
+
+    private suspend fun markDirty() {
+        val settings = ensureSettings()
+        db.settings().save(settings.copy(dirty = true, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun join(code: String): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val clean = code.uppercase().replace(Regex("[^A-Z0-9]"), "").take(6)
+            if (clean.length != 6) return@withContext Result.failure(IllegalArgumentException("الكود 6 حروف"))
+            val remote = sync.pull(clean) ?: return@withContext Result.failure(IllegalStateException("مفيش بيانات بالكود ده"))
+            val names = Payload.parse(remote.payload ?: "")
+            if (names.isEmpty()) return@withContext Result.failure(IllegalStateException("المستند ده فاضي"))
+            db.names().clear()
+            db.names().upsert(names)
+            val settings = ensureSettings()
+            db.settings().save(
+                settings.copy(storeCode = clean, rev = remote.rev, updatedAt = remote.updatedAt, dirty = false, lastSync = System.currentTimeMillis())
+            )
+            saveAll()
+            Result.success(names.size)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sync(): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val settings = ensureSettings()
+            if (settings.storeCode.isBlank()) return@withContext Result.failure(IllegalStateException("مفيش كود متجر"))
+            val remote = sync.pull(settings.storeCode)
+            val localNames = db.names().all()
+            if (remote == null) {
+                sync.push(settings.storeCode, Payload.build(localNames, settings), 1, settings.deviceName)
+            } else {
+                val remoteNames = Payload.parse(remote.payload ?: "")
+                val remoteIsNewer = remote.updatedAt > settings.updatedAt
+                val remoteEmpty = remoteNames.isEmpty()
+                if (remoteIsNewer && !(remoteEmpty && localNames.isNotEmpty())) {
+                    db.names().clear()
+                    db.names().upsert(remoteNames)
+                } else if (settings.dirty || remoteEmpty || settings.updatedAt >= remote.updatedAt) {
+                    val payload = Payload.build(db.names().all(), settings)
+                    sync.push(settings.storeCode, payload, maxOf(remote.rev, settings.rev) + 1, settings.deviceName)
+                }
+                db.settings().save(
+                    ensureSettings().copy(
+                        rev = maxOf(remote.rev, settings.rev),
+                        updatedAt = System.currentTimeMillis(),
+                        dirty = false,
+                        lastSync = System.currentTimeMillis()
+                    )
+                )
+            }
+            db.settings().save(ensureSettings().copy(lastSync = System.currentTimeMillis(), dirty = false))
+            saveAll()
+            Result.success(db.names().all().size)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearLog() = withContext(Dispatchers.IO) { db.log().clear() }
+
+    companion object {
+        private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        fun randomCode(length: Int): String = buildString {
+            repeat(length) { append(ALPHABET[Random.nextInt(ALPHABET.length)]) }
+        }
+    }
+}

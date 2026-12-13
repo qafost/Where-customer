@@ -1,0 +1,12 @@
+# secrets — never committed
+keys/
+*.jks
+*.keystore
+keystore-password*.txt
+google-services*.json
+local.properties
+# build output
+build/
+.gradle/
+*.apk
+*.idsig

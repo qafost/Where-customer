@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>أين الزبونة؟</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="md3.css">
+</head>
+<body>
+<div id="splash"><img src="brand-logo.png" alt="Eslam Okasha Lingerie"></div>
+<div class="card">
+    <header class="hd">
+        <div class="hd-top">
+            <img class="brand" src="brand-logo.png" alt="Eslam Okasha Lingerie">
+            <div class="hd-names">
+                <h1 class="title">أين الزبونة؟</h1>
+                <p class="fact" id="fact"></p>
+            </div>
+            <button type="button" class="hdbtn" id="addbtn" data-act="fab-open" aria-label="أضف أسماء">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            </button>
+            <button type="button" class="hdbtn" id="helpbtn" data-act="help-open" aria-label="إزاي أستخدم التطبيق؟">؟</button>
+            <button type="button" class="hdbtn" id="themebtn" data-act="theme" aria-label="الوضع الليلي"></button>
+        </div>
+    </header>
+    <nav class="nav" aria-label="صفحات التطبيق">
+        <a href="#/" data-nav="search">بحث</a>
+        <a href="#/containers" data-nav="containers">الكونتينرات</a>
+        <a href="#/import" data-nav="import">استيراد</a>
+        <a href="#/sync" data-nav="sync">المزامنة</a>
+        <a href="#/log" data-nav="log">السجل</a>
+    </nav>
+    <div class="warn" id="warn" hidden>الذاكرة مش متاحة على الجهاز، فالأسماء مش هتتحفظ بعد ما تقفل التطبيق.</div>
+    <main id="screen"></main>
+    <div id="sheet"></div>
+    <footer class="closing">الأسماء محفوظة على تليفونك، وبتفضل موجودة لما تقفل التطبيق وتفتحه تاني. التطبيق بيقولك الكونتينر بس، ومش بيفتحه ولا بيوريك اللي جوّه.</footer>
+</div>
+<script src="md3.js"></script>
+<script src="firebase-key.js"></script>
+<script src="sync.js"></script>
+<script src="ui.js"></script>
+<script src="voice.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

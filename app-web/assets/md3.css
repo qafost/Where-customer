@@ -1,0 +1,107 @@
+/* Material 3 tokens for the black & white skin, plus the small amount of
+   layout glue the app needs around the web components. */
+
+:root {
+    --md-ref-typeface-brand: 'PlexArabic', 'Segoe UI', sans-serif;
+    --md-ref-typeface-plain: 'PlexArabic', 'Segoe UI', sans-serif;
+
+    --md-sys-color-primary: #111111;
+    --md-sys-color-on-primary: #ffffff;
+    --md-sys-color-primary-container: #e6e6e6;
+    --md-sys-color-on-primary-container: #111111;
+    --md-sys-color-secondary: #444444;
+    --md-sys-color-on-secondary: #ffffff;
+    --md-sys-color-secondary-container: #efefef;
+    --md-sys-color-on-secondary-container: #111111;
+    --md-sys-color-surface: #ffffff;
+    --md-sys-color-surface-dim: #f2f2f2;
+    --md-sys-color-surface-bright: #ffffff;
+    --md-sys-color-surface-container-lowest: #ffffff;
+    --md-sys-color-surface-container-low: #fafafa;
+    --md-sys-color-surface-container: #f7f7f7;
+    --md-sys-color-surface-container-high: #efefef;
+    --md-sys-color-surface-container-highest: #e8e8e8;
+    --md-sys-color-on-surface: #0f0f0f;
+    --md-sys-color-on-surface-variant: rgba(15, 15, 15, 0.68);
+    --md-sys-color-outline: rgba(15, 15, 15, 0.30);
+    --md-sys-color-outline-variant: rgba(15, 15, 15, 0.12);
+    --md-sys-color-error: #c8102e;
+    --md-sys-color-on-error: #ffffff;
+    --md-sys-color-shadow: #000000;
+
+    --md-sys-shape-corner-none: 0px;
+    --md-sys-shape-corner-extra-small: 8px;
+    --md-sys-shape-corner-small: 10px;
+    --md-sys-shape-corner-medium: 12px;
+    --md-sys-shape-corner-large: 16px;
+    --md-sys-shape-corner-extra-large: 20px;
+    --md-sys-shape-corner-full: 999px;
+
+    /* one button height everywhere */
+    --md-filled-button-container-height: 44px;
+    --md-outlined-button-container-height: 44px;
+    --md-text-button-container-height: 44px;
+    --md-filled-tonal-button-container-height: 44px;
+    --md-filter-chip-container-height: 34px;
+}
+
+html[data-theme="dark"] {
+    --md-sys-color-primary: #f2f2f2;
+    --md-sys-color-on-primary: #000000;
+    --md-sys-color-primary-container: #2a2a2a;
+    --md-sys-color-on-primary-container: #f2f2f2;
+    --md-sys-color-secondary-container: #1c1c1c;
+    --md-sys-color-on-secondary-container: #f2f2f2;
+    --md-sys-color-surface: #000000;
+    --md-sys-color-surface-dim: #0b0b0b;
+    --md-sys-color-surface-container-lowest: #000000;
+    --md-sys-color-surface-container-low: #0b0b0b;
+    --md-sys-color-surface-container: #141414;
+    --md-sys-color-surface-container-high: #1c1c1c;
+    --md-sys-color-surface-container-highest: #242424;
+    --md-sys-color-on-surface: #f2f2f2;
+    --md-sys-color-on-surface-variant: rgba(242, 242, 242, 0.72);
+    --md-sys-color-outline: rgba(242, 242, 242, 0.34);
+    --md-sys-color-outline-variant: rgba(242, 242, 242, 0.14);
+    --md-sys-color-error: #ff6b7f;
+    --md-sys-color-on-error: #000000;
+}
+
+@media (prefers-color-scheme: dark) {
+    html[data-theme="auto"] {
+        --md-sys-color-primary: #f2f2f2;
+        --md-sys-color-on-primary: #000000;
+        --md-sys-color-primary-container: #2a2a2a;
+        --md-sys-color-on-primary-container: #f2f2f2;
+        --md-sys-color-secondary-container: #1c1c1c;
+        --md-sys-color-on-secondary-container: #f2f2f2;
+        --md-sys-color-surface: #000000;
+        --md-sys-color-surface-dim: #0b0b0b;
+        --md-sys-color-surface-container-lowest: #000000;
+        --md-sys-color-surface-container-low: #0b0b0b;
+        --md-sys-color-surface-container: #141414;
+        --md-sys-color-surface-container-high: #1c1c1c;
+        --md-sys-color-surface-container-highest: #242424;
+        --md-sys-color-on-surface: #f2f2f2;
+        --md-sys-color-on-surface-variant: rgba(242, 242, 242, 0.72);
+        --md-sys-color-outline: rgba(242, 242, 242, 0.34);
+        --md-sys-color-outline-variant: rgba(242, 242, 242, 0.14);
+        --md-sys-color-error: #ff6b7f;
+        --md-sys-color-on-error: #000000;
+    }
+}
+
+/* layout glue for the web components inside the existing templates */
+md-filled-button, md-outlined-button, md-text-button, md-filled-tonal-button,
+md-filter-chip, md-assist-chip, md-icon-button { flex: none; }
+md-filled-button.md3, md-outlined-button.md3, md-text-button.md3, md-filled-tonal-button.md3 {
+    font-size: var(--fs-13);
+    --md-filled-button-label-text-font: var(--md-ref-typeface-plain);
+    --md-outlined-button-label-text-font: var(--md-ref-typeface-plain);
+    --md-text-button-label-text-font: var(--md-ref-typeface-plain);
+}
+md-filter-chip.md3 { font-size: var(--fs-12); }
+md-filter-chip.md3.is-on { --md-filter-chip-selected-container-color: #111; --md-filter-chip-selected-label-text-color: #fff; }
+md-icon-button.md3 { --md-icon-button-icon-size: 22px; }
+.actionrow md-filled-button.md3, .actionrow md-outlined-button.md3, .actionrow md-text-button.md3 { min-width: 96px; }
+.row-actions md-text-button.md3 { --md-text-button-container-height: 32px; }
