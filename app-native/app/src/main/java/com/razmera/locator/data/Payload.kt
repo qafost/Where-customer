@@ -5,22 +5,40 @@ import org.json.JSONObject
 
 /** The store document format, shared with the WebView release so both read the same data. */
 object Payload {
-    /** `added` arrives as millis, seconds or an ISO string depending on who wrote the document. */
-    private fun readTime(item: JSONObject, key: String): Long {
+    /**
+     * `added` is written by three different clients: the web build stores `yyyy-MM-dd`,
+     * the native build stores millis, and hand edits show up as ISO strings. Anything we
+     * cannot read stays 0 (unknown) so the UI can say so instead of showing "0 يوم".
+     */
+    private val datePatterns = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS",
+        "yyyy-MM-dd'T'HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd"
+    )
+
+    fun readTime(item: JSONObject, key: String): Long {
         val raw = item.opt(key) ?: return 0L
-        val number = when (raw) {
-            is Number -> raw.toLong()
-            is String -> raw.trim().toLongOrNull()
-            else -> null
+        if (raw is Number) {
+            val value = raw.toLong()
+            return if (value in 1..9_999_999_999L) value * 1000L else value
         }
-        if (number != null) return if (number < 10_000_000_000L) number * 1000L else number
-        val text = raw as? String ?: return 0L
-        val patterns = listOf("yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd")
-        for (pattern in patterns) {
-            val parsed = runCatching {
-                java.text.SimpleDateFormat(pattern, java.util.Locale.US).parse(text)?.time
-            }.getOrNull()
-            if (parsed != null) return parsed
+        val text = (raw as? String)?.trim().orEmpty()
+        if (text.isEmpty()) return 0L
+        text.toLongOrNull()?.let { value ->
+            return if (value in 1..9_999_999_999L) value * 1000L else value
+        }
+        for (pattern in datePatterns) {
+            val format = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+            format.isLenient = false
+            if (pattern.endsWith("'Z'")) format.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            val position = java.text.ParsePosition(0)
+            val parsed = runCatching { format.parse(text, position) }.getOrNull()
+            if (parsed != null && position.index == text.length) return parsed.time
         }
         return 0L
     }
@@ -84,7 +102,7 @@ object Payload {
                             note = item.optString("note", "").ifEmpty { null },
                             addedAt = readTime(item, "added").takeIf { it > 0L }
                                 ?: readTime(item, "addedAt").takeIf { it > 0L }
-                                ?: System.currentTimeMillis(),
+                                ?: 0L,
                             kind = "normal",
                             status = item.optString("status", "").ifEmpty {
                                 if (item.optBoolean("done", false)) "delivered" else ""
@@ -105,7 +123,7 @@ object Payload {
                         id = "ship:" + name,
                         name = name,
                         container = 0,
-                        addedAt = readTime(item, "added").takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        addedAt = readTime(item, "added").takeIf { it > 0L } ?: 0L,
                         kind = item.optString("kind", "ship")
                     )
                 )

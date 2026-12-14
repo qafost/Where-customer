@@ -34,6 +34,7 @@ class FakeRepo(
     override fun labels(settings: Settings?): Map<Int, String> = mapOf(7 to "الشحن والمرتجعات")
     override suspend fun setStatus(person: PersonName, status: String) {}
     override suspend fun setShippingRack(rack: Int) {}
+    override suspend fun toggleShipping(rack: Int) {}
     override suspend fun setLabel(rack: Int, label: String) {}
     override suspend fun restoreFromBackupIfEmpty(): Int = 0
     override fun backupExists(): Boolean = true
@@ -57,7 +58,7 @@ class FakeRepo(
     override suspend fun addMany(text: String, container: Int): Int = 0
     override suspend fun delete(id: String) {}
     override suspend fun join(code: String): Result<Int> = Result.success(0)
-    override suspend fun sync(): Result<Int> = Result.success(0)
+    override suspend fun sync(): Result<SyncReport> = Result.success(SyncReport(sampleNames().size, false, 0, 0))
     override suspend fun clearLog() {}
 }
 

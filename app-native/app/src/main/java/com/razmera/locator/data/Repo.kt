@@ -56,6 +56,7 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun setShippingRack(rack: Int) = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
         db.settings().save(settings.copy(shippingRack = rack))
+        markDirty()
     }
 
     override suspend fun setLabel(rack: Int, label: String) = withContext(Dispatchers.IO) {
@@ -72,6 +73,9 @@ class Repo(private val context: Context) : LocatorRepo {
         obj.put(rack.toString(), label)
         return obj.toString()
     }
+
+    private fun labelOf(raw: String, rack: Int): String =
+        runCatching { org.json.JSONObject(raw).optString(rack.toString(), "") }.getOrDefault("")
 
     private fun mergeLabels(local: String, remote: Map<Int, String>): String {
         if (remote.isEmpty()) return local
@@ -321,41 +325,96 @@ class Repo(private val context: Context) : LocatorRepo {
         }
     }
 
-    override suspend fun sync(): Result<Int> = withContext(Dispatchers.IO) {
+    /** Keys an entry by who it is and where it lives, so two devices agree on identity. */
+    private fun identity(person: PersonName) = person.kind + "|" + person.name.trim() + "|" + person.container
+
+    /**
+     * Local wins for what the cloud cannot know (status, "done"), the cloud fills gaps
+     * (a date the device lost), and nothing is ever dropped: the result is a union.
+     */
+    private fun merge(local: List<PersonName>, remote: List<PersonName>): List<PersonName> {
+        val out = ArrayList<PersonName>(local.size + remote.size)
+        val seen = HashSet<String>(local.size * 2)
+        local.forEach { mine ->
+            val theirs = remote.firstOrNull { identity(it) == identity(mine) }
+            out.add(
+                if (theirs == null) mine
+                else mine.copy(
+                    addedAt = if (mine.addedAt > 0L) mine.addedAt else theirs.addedAt,
+                    status = mine.status.ifEmpty { theirs.status },
+                    done = mine.done || theirs.done
+                )
+            )
+            seen.add(identity(mine))
+        }
+        remote.forEach { if (identity(it) !in seen) out.add(it) }
+        return out
+    }
+
+    override suspend fun sync(): Result<SyncReport> = withContext(Dispatchers.IO) {
         try {
             val settings = ensureSettings()
-            if (settings.storeCode.isBlank()) return@withContext Result.failure(IllegalStateException("مفيش كود متجر"))
-            val remote = sync.pull(settings.storeCode)
-            val localNames = db.names().all()
-            if (remote == null) {
-                sync.push(settings.storeCode, Payload.build(localNames, settings), 1, settings.deviceName)
-            } else {
-                val remoteNames = Payload.parse(remote.payload ?: "")
-                val remoteIsNewer = remote.updatedAt > settings.updatedAt
-                val remoteEmpty = remoteNames.isEmpty()
-                if (remoteIsNewer && !(remoteEmpty && localNames.isNotEmpty())) {
-                    db.names().clear()
-                    db.names().upsert(remoteNames)
-                } else if (settings.dirty || remoteEmpty || settings.updatedAt >= remote.updatedAt) {
-                    val payload = Payload.build(db.names().all(), settings)
-                    sync.push(settings.storeCode, payload, maxOf(remote.rev, settings.rev) + 1, settings.deviceName)
-                }
-                db.settings().save(
-                    ensureSettings().copy(
-                        labels = mergeLabels(settings.labels, Payload.parseLabels(remote.payload ?: "")),
-                        rev = maxOf(remote.rev, settings.rev),
-                        updatedAt = System.currentTimeMillis(),
-                        dirty = false,
-                        lastSync = System.currentTimeMillis()
-                    )
-                )
+            if (settings.storeCode.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("مفيش كود متجر — اربط المتجر الأول"))
             }
-            db.settings().save(ensureSettings().copy(lastSync = System.currentTimeMillis(), dirty = false))
+            val remote = sync.pull(settings.storeCode)
+            val local = db.names().all()
+            if (remote == null) {
+                val payload = Payload.build(local, settings)
+                sync.push(settings.storeCode, payload, 1, settings.deviceName)
+                db.settings().save(
+                    ensureSettings().copy(rev = 1, updatedAt = System.currentTimeMillis(), lastSync = System.currentTimeMillis(), dirty = false)
+                )
+                saveAll()
+                return@withContext Result.success(SyncReport(local.size, true, local.size, 0))
+            }
+            val remoteNames = Payload.parse(remote.payload ?: "")
+            val merged = merge(local, remoteNames)
+            val remoteKeys = remoteNames.map { identity(it) }.toHashSet()
+            val localKeys = local.map { identity(it) }.toHashSet()
+            val uploadedCount = merged.count { identity(it) !in remoteKeys }
+            val downloadedCount = remoteNames.count { identity(it) !in localKeys }
+            val racks = maxOf(settings.containerCount, merged.maxOfOrNull { it.container } ?: 0)
+            val buildSettings = settings.copy(containerCount = racks)
+            val mergedPayload = Payload.build(merged, buildSettings)
+            val needsPush = mergedPayload != (remote.payload ?: "")
+            val nextRev = if (needsPush) maxOf(remote.rev, settings.rev) + 1 else maxOf(remote.rev, settings.rev)
+            if (needsPush) sync.push(settings.storeCode, mergedPayload, nextRev, settings.deviceName)
+            if (merged != local) {
+                db.names().clear()
+                db.names().upsert(merged)
+            }
             saveAll()
-            Result.success(db.names().all().size)
+            db.settings().save(
+                ensureSettings().copy(
+                    containerCount = racks,
+                    labels = mergeLabels(settings.labels, Payload.parseLabels(remote.payload ?: "")),
+                    rev = nextRev,
+                    updatedAt = if (needsPush) System.currentTimeMillis() else remote.updatedAt,
+                    lastSync = System.currentTimeMillis(),
+                    dirty = false
+                )
+            )
+            Result.success(SyncReport(merged.size, needsPush, uploadedCount, downloadedCount))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(e.message ?: "فشلت المزامنة", e))
         }
+    }
+
+    /** Star on a rack card: tap to make it the shipping rack, tap again to clear it. */
+    override suspend fun toggleShipping(rack: Int) = withContext(Dispatchers.IO) {
+        val settings = ensureSettings()
+        val next = if (settings.shippingRack == rack) 0 else rack
+        var labels = settings.labels
+        if (next == 0) {
+            if (labelOf(labels, rack) == SHIPPING_LABEL) labels = withLabel(labels, rack, "")
+        } else if (!hasLabel(labels, rack)) {
+            labels = withLabel(labels, rack, SHIPPING_LABEL)
+        }
+        db.settings().save(settings.copy(shippingRack = next, labels = labels))
+        db.log().add(LogEntry(action = if (next == 0) "unset-shipping" else "set-shipping", name = "راك $rack"))
+        markDirty()
+        saveAll()
     }
 
     override suspend fun clearLog() = withContext(Dispatchers.IO) { db.log().clear() }

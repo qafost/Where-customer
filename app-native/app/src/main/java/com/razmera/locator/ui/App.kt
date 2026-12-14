@@ -144,7 +144,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                     rackCount = containerCount,
                     staleDays = settings?.staleDays ?: 7,
                     label = rackLabels[openContainer] ?: "",
-                    isShipping = openContainer == (settings?.shippingRack ?: 7),
+                    isShipping = openContainer == (settings?.shippingRack ?: 0),
                     onMakeShipping = {
                         val rack = openContainer ?: return@ContainerScreen
                         scope.launch {
@@ -178,7 +178,9 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                     labels = rackLabels,
                     onOpen = { openContainer = it },
                     onAddRack = { scope.launch { repo.addRack(containerCount + 1) } },
-                    onOpenLog = { tab = Tab.Log }
+                    onOpenLog = { tab = Tab.Log },
+                    shippingRack = settings?.shippingRack ?: 0,
+                    onToggleShipping = { rack -> scope.launch { repo.toggleShipping(rack) } }
                 )
                 tab == Tab.Log -> LogScreen(repo, scope)
                 tab == Tab.Sync -> SyncScreen(repo, scope, context)
@@ -490,12 +492,13 @@ internal fun PersonRow(
 ) {
     val palette = LocalPalette.current
     val colour = rackColor(person.container)
-    val days = ((System.currentTimeMillis() - person.addedAt) / 86_400_000L).toInt()
-    val stale = staleDays > 0 && days > staleDays && !person.done
+    val known = person.addedAt > 0L
+    val days = if (known) ((System.currentTimeMillis() - person.addedAt) / 86_400_000L).toInt() else 0
+    val stale = known && staleDays > 0 && days > staleDays && !person.done
     val subtitle = buildString {
         append(if (person.container > 0) "راك ${person.container}" else "شحن ومرتجعات")
         if (label.isNotEmpty()) append(" · $label")
-        append(" · بقاله $days يوم")
+        append(if (known) " · بقاله $days يوم" else " · تاريخ غير معروف")
     }
     RowItem(
         leading = {
@@ -570,7 +573,9 @@ internal fun ContainersScreen(
     onOpen: (Int) -> Unit,
     onAddRack: () -> Unit,
     onOpenLog: () -> Unit,
-    labels: Map<Int, String>
+    labels: Map<Int, String>,
+    shippingRack: Int = 0,
+    onToggleShipping: (Int) -> Unit = {}
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -625,6 +630,8 @@ internal fun ContainersScreen(
                     size = names.size,
                     doneCount = names.count { it.done },
                     label = labels[number] ?: "",
+                    isShipping = shippingRack == number,
+                    onToggleShipping = { onToggleShipping(number) },
                     onClick = { onOpen(number) }
                 )
             }
@@ -679,10 +686,19 @@ internal fun ContainersScreen(
 }
 
 @Composable
-private fun ContainerTile(number: Int, size: Int, doneCount: Int, label: String, onClick: () -> Unit) {
+private fun ContainerTile(
+    number: Int,
+    size: Int,
+    doneCount: Int,
+    label: String,
+    isShipping: Boolean,
+    onToggleShipping: () -> Unit,
+    onClick: () -> Unit
+) {
     val palette = LocalPalette.current
     val colour = rackColor(number)
     val empty = size == 0
+    Box(Modifier.fillMaxWidth()) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -727,6 +743,23 @@ private fun ContainerTile(number: Int, size: Int, doneCount: Int, label: String,
                 Text("$size اسم", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colour)
                 if (doneCount > 0) Text("· $doneCount ✓", fontSize = 11.sp, color = DoneGreen)
             }
+        }
+    }
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 2.dp, end = 2.dp)
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleShipping),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painterResource(if (isShipping) R.drawable.ic_star_filled else R.drawable.ic_star),
+                contentDescription = if (isShipping) "إلغاء تعيين راك الشحن" else "خلّيه راك الشحن",
+                tint = if (isShipping) Color(0xFFF59E0B) else palette.ink2.copy(alpha = 0.45f),
+                modifier = Modifier.size(17.dp)
+            )
         }
     }
 }
@@ -790,7 +823,6 @@ internal fun ContainerScreen(
                 ) {
                     PillButton("رجوع") { onBack() }
                     PillButton("لافتة") { labelText = label; editingLabel = true }
-                    PillButton("شحن ومرتجعات", tinted = true) { onMakeShipping() }
                     PillButton(if (selecting) "إلغاء" else "تحديد") {
                         selecting = !selecting
                         selected.clear()
@@ -1141,8 +1173,9 @@ private fun ShippingCard(
     onStatus: (String) -> Unit
 ) {
     val palette = LocalPalette.current
-    val days = ((System.currentTimeMillis() - person.addedAt) / 86_400_000L).toInt()
-    val stale = staleDays > 0 && days > staleDays && person.status != "delivered"
+    val known = person.addedAt > 0L
+    val days = if (known) ((System.currentTimeMillis() - person.addedAt) / 86_400_000L).toInt() else 0
+    val stale = known && staleDays > 0 && days > staleDays && person.status != "delivered"
     val colour = stateColour(person.status)
 
     Column(
@@ -1182,7 +1215,7 @@ private fun ShippingCard(
             horizontalArrangement = Arrangement.spacedBy(Space.xs)
         ) {
             Text(
-                "بقالها $days يوم",
+                if (known) "بقالها $days يوم" else "تاريخ غير معروف",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.ink2,
                 maxLines = 1
@@ -1359,7 +1392,7 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
                         busy = true
                         scope.launch {
                             val result = repo.sync()
-                            status = result.fold({ "اتزامن: $it اسم" }, { it.message ?: "فشلت المزامنة" })
+                            status = result.fold({ it.message }, { "فشلت المزامنة: " + (it.message ?: "سبب غير معروف") })
                             busy = false
                         }
                     }

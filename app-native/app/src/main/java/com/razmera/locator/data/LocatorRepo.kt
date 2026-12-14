@@ -16,6 +16,7 @@ interface LocatorRepo {
     fun labels(settings: Settings?): Map<Int, String>
     suspend fun setStatus(person: PersonName, status: String)
     suspend fun setShippingRack(rack: Int)
+    suspend fun toggleShipping(rack: Int)
     suspend fun setLabel(rack: Int, label: String)
     suspend fun restoreFromBackupIfEmpty(): Int
     fun backupExists(): Boolean
@@ -39,6 +40,6 @@ interface LocatorRepo {
     suspend fun addMany(text: String, container: Int): Int
     suspend fun delete(id: String)
     suspend fun join(code: String): Result<Int>
-    suspend fun sync(): Result<Int>
+    suspend fun sync(): Result<SyncReport>
     suspend fun clearLog()
 }
