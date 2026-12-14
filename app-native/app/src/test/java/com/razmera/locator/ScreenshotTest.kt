@@ -10,7 +10,7 @@ import app.cash.paparazzi.Paparazzi
 import com.razmera.locator.data.PersonName
 import com.razmera.locator.ui.ContainerScreen
 import com.razmera.locator.ui.ContainersScreen
-import com.razmera.locator.ui.CustomerSheet
+import com.razmera.locator.ui.CustomerSheetContent
 import com.razmera.locator.ui.LocatorTheme
 import com.razmera.locator.ui.LocalPalette
 import com.razmera.locator.ui.LogScreen
@@ -27,21 +27,40 @@ class ScreenshotTest {
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5, showSystemUi = false)
 
     private val repo = FakeRepo()
+    private val outDir = java.io.File("/downloads/shots").apply { mkdirs() }
+    private val images = java.io.File("/downloads/app-native/app/build/reports/paparazzi/release/images")
+
+    /** Snapshot + copy it out with a readable file name. */
+    private fun shot(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
+        paparazzi.snapshot(name = name, composable = content)
+        val newest = images.listFiles()?.filter { it.extension == "png" }?.maxByOrNull { it.lastModified() }
+        if (newest != null) newest.copyTo(java.io.File(outDir, "$name.png"), overwrite = true)
+    }
     private val scope = CoroutineScope(Dispatchers.Main)
     private val noop: () -> Unit = {}
     private val noopPerson: (PersonName) -> Unit = {}
 
     @Composable
-    private fun Frame(dark: Boolean = false, content: @Composable () -> Unit) {
+    private fun Frame(
+        tab: com.razmera.locator.ui.Tab = com.razmera.locator.ui.Tab.Search,
+        showBar: Boolean = true,
+        dark: Boolean = false,
+        content: @Composable () -> Unit
+    ) {
         LocatorTheme(dark = dark) {
-            Box(Modifier.fillMaxSize().background(LocalPalette.current.bg)) { content() }
+            com.razmera.locator.ui.LocatorShell(
+                current = tab,
+                onSelect = {},
+                onAdd = {},
+                showBar = showBar
+            ) { content() }
         }
     }
 
     @Test
     fun search() {
-        paparazzi.snapshot(name = "01-search") {
-            Frame {
+        shot("search") {
+            Frame(tab = com.razmera.locator.ui.Tab.Search) {
                 SearchScreen(
                     repo = repo,
                     query = "حبيبة",
@@ -62,9 +81,18 @@ class ScreenshotTest {
     }
 
     @Test
+    fun home() {
+        shot("home") {
+            LocatorTheme(dark = false) {
+                com.razmera.locator.ui.LocatorApp(repo = repo, dark = false, onToggleTheme = {})
+            }
+        }
+    }
+
+    @Test
     fun racks() {
-        paparazzi.snapshot(name = "02-racks") {
-            Frame {
+        shot("racks") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers) {
                 ContainersScreen(
                     count = 13,
                     repo = repo,
@@ -80,8 +108,8 @@ class ScreenshotTest {
 
     @Test
     fun rackNormal() {
-        paparazzi.snapshot(name = "03-rack") {
-            Frame {
+        shot("rack") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers) {
                 ContainerScreen(
                     repo = repo,
                     number = 2,
@@ -100,8 +128,8 @@ class ScreenshotTest {
 
     @Test
     fun rackShipping() {
-        paparazzi.snapshot(name = "04-shipping") {
-            Frame {
+        shot("shipping") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers) {
                 ContainerScreen(
                     repo = repo,
                     number = 7,
@@ -120,8 +148,8 @@ class ScreenshotTest {
 
     @Test
     fun sync() {
-        paparazzi.snapshot(name = "05-sync") {
-            Frame {
+        shot("sync") {
+            Frame(tab = com.razmera.locator.ui.Tab.Sync) {
                 SyncScreen(repo = repo, scope = scope, context = paparazzi.context)
             }
         }
@@ -129,20 +157,21 @@ class ScreenshotTest {
 
     @Test
     fun log() {
-        paparazzi.snapshot(name = "06-log") {
-            Frame { LogScreen(repo = repo, scope = scope) }
+        shot("log") {
+            Frame(tab = com.razmera.locator.ui.Tab.Log) { LogScreen(repo = repo, scope = scope) }
         }
     }
 
     @Test
     fun customer() {
-        paparazzi.snapshot(name = "07-customer") {
-            Frame {
-                CustomerSheet(
+        shot("customer") {
+            Frame(tab = com.razmera.locator.ui.Tab.Search, showBar = false) {
+                CustomerSheetContent(
                     repo = repo,
                     person = sampleNames().first(),
                     rackCount = 13,
-                    onClose = noop
+                    onClose = noop,
+                    preview = true
                 )
             }
         }
