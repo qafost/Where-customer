@@ -102,6 +102,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
     var showAdd by remember { mutableStateOf(false) }
+    var addRack by remember { mutableStateOf<Int?>(null) }
     var editing by remember { mutableStateOf<PersonName?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -111,7 +112,9 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
         repo.restoreFromBackupIfEmpty()
     }
 
-    val results by repo.search(query).collectAsState(initial = emptyList())
+    // Re-subscribing on every recomposition rebuilt the whole query; one flow per query now.
+    val resultsFlow = remember(query) { repo.search(query) }
+    val results by resultsFlow.collectAsState(initial = emptyList())
     val total by repo.count().collectAsState(initial = 0)
     val allNames by repo.allNamesFlow().collectAsState(initial = emptyList())
     val settings by repo.settings().collectAsState(initial = null)
@@ -124,7 +127,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     LocatorShell(
         current = if (openContainer != null) Tab.Containers else tab,
         onSelect = { chosen -> tab = chosen; openContainer = null },
-        onAdd = { showAdd = true },
+        onAdd = { addRack = null; showAdd = true },
         showBar = !keyboardOpen
     ) {
         LaunchedEffect(tab) {
@@ -181,6 +184,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                     staleDays = settings?.staleDays ?: 7,
                     label = rackLabels[rack] ?: "",
                     isShipping = rack == (settings?.shippingRack ?: 0),
+                    onAddHere = { addRack = rack; showAdd = true },
                     onMakeShipping = {
                         scope.launch {
                             repo.setShippingRack(rack)
@@ -197,7 +201,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     }
 
     if (showAdd) {
-        AddSheet(repo, containerCount, onClose = { showAdd = false })
+        AddSheet(repo, containerCount, onClose = { showAdd = false }, fixedRack = addRack)
     }
     editing?.let { person ->
         CustomerSheet(
@@ -300,6 +304,7 @@ internal fun SearchScreen(
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
     var sort by remember { mutableStateOf(prefs.getString("sort", "az") ?: "az") }
     var recent by remember { mutableStateOf(prefs.getString("recent", "") ?: "") }
@@ -470,14 +475,19 @@ internal fun SearchScreen(
                 CardBox {
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(sorted, key = { it.id }) { person ->
-                            PersonRow(
-                                person = person,
-                                query = query,
-                                staleDays = staleDays,
-                                label = labels[person.container] ?: "",
-                                onClick = { rememberQuery(query); onOpen(person.container) },
-                                onToggle = { onToggleDone(person) }
-                            )
+                            SwipeRow(
+                                onSwipeRight = { scope.launch { repo.setDone(person, true) } },
+                                onSwipeLeft = { scope.launch { repo.setDone(person, false) } }
+                            ) {
+                                PersonRow(
+                                    person = person,
+                                    query = query,
+                                    staleDays = staleDays,
+                                    label = labels[person.container] ?: "",
+                                    onClick = { rememberQuery(query); onOpen(person.container) },
+                                    onToggle = { onToggleDone(person) }
+                                )
+                            }
                             if (person != sorted.last()) ThinDivider()
                         }
                     }
@@ -562,7 +572,7 @@ private fun paletteOf() = LocalPalette.current
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun SwipeRow(
+internal fun SwipeRow(
     onSwipeRight: () -> Unit,
     onSwipeLeft: () -> Unit,
     previewOffset: Float? = null,
@@ -627,7 +637,6 @@ private fun SwipeRow(
                 .draggable(
                     state = dragState,
                     orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
-                    startDragImmediately = true,
                     onDragStopped = {
                         scope.launch {
                             val settled = when {
@@ -915,7 +924,8 @@ internal fun ContainerScreen(
     onBack: () -> Unit,
     onMakeShipping: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
-    onEdit: (PersonName) -> Unit
+    onEdit: (PersonName) -> Unit,
+    onAddHere: () -> Unit = {}
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -955,6 +965,23 @@ internal fun ContainerScreen(
             title = "راك $number",
             subtitle = if (label.isEmpty()) "${Arabic.names(names.size)} · $delivered استلم"
             else "$label · ${Arabic.names(names.size)} · $delivered استلم",
+            trailing = {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(palette.ink)
+                        .clickable { onAddHere() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_plus),
+                        contentDescription = "أضف في الراك ده",
+                        tint = palette.bg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            },
             leading = {
                 Box(
                     Modifier
@@ -980,7 +1007,7 @@ internal fun ContainerScreen(
                 .padding(horizontal = Space.m),
             horizontalArrangement = Arrangement.spacedBy(Space.s)
         ) {
-            RackAction("لافتة", R.drawable.ic_box, Modifier.weight(1f)) { labelText = label; editingLabel = true }
+            RackAction("اسم الراك", R.drawable.ic_box, Modifier.weight(1f)) { labelText = label; editingLabel = true }
             RackAction(if (selecting) "إلغاء" else "تحديد", R.drawable.ic_select, Modifier.weight(1f)) {
                 selecting = !selecting
                 selected.clear()
@@ -1136,7 +1163,7 @@ internal fun ContainerScreen(
                 Modifier.fillMaxWidth().padding(horizontal = Space.m),
                 verticalArrangement = Arrangement.spacedBy(Space.m)
             ) {
-                Text("لافتة راك $number", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                Text("اسم راك $number", style = MaterialTheme.typography.titleLarge, color = palette.ink)
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1921,12 +1948,14 @@ private fun ImportScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineS
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, preview: Boolean = false) {
+internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, preview: Boolean = false, fixedRack: Int? = null) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("add", Context.MODE_PRIVATE) }
     var text by remember { mutableStateOf("") }
-    var container by remember { mutableStateOf(prefs.getInt("lastRack", 1).coerceIn(1, count.coerceAtLeast(1))) }
+    var container by remember {
+        mutableStateOf((fixedRack ?: prefs.getInt("lastRack", 1)).coerceIn(1, count.coerceAtLeast(1)))
+    }
     var counts by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var added by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -1953,8 +1982,12 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                     )
                 }
             }
-            Text("أضف أسماء", style = MaterialTheme.typography.titleLarge, color = palette.ink)
-            androidx.compose.foundation.layout.FlowRow(
+            Text(
+                if (fixedRack != null) "إضافة في راك $fixedRack" else "أضف أسماء",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.ink
+            )
+            if (fixedRack == null) androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Space.s),
                 verticalArrangement = Arrangement.spacedBy(Space.s)
             ) {

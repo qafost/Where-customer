@@ -35,13 +35,22 @@ object Arabic {
         else -> "$n اسم"
     }
 
+    // Folding runs several regex passes, so each distinct string is folded once and kept.
+    private val foldedCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun foldCached(text: String): String = foldedCache[text] ?: fold(text).also { foldedCache[text] = it }
+
+    fun looseCached(text: String): String = loose(foldCached(text))
+
     fun matches(person: PersonName, foldedNeedle: String): Boolean {
         if (foldedNeedle.isEmpty()) return false
         val looseNeedle = loose(foldedNeedle)
-        if (fold(person.name).contains(foldedNeedle)) return true
-        if (loose(person.name).contains(looseNeedle)) return true
+        val nameFolded = foldCached(person.name)
+        if (nameFolded.contains(foldedNeedle)) return true
+        if (loose(nameFolded).contains(looseNeedle)) return true
         person.note?.let {
-            if (fold(it).contains(foldedNeedle) || loose(it).contains(looseNeedle)) return true
+            val noteFolded = foldCached(it)
+            if (noteFolded.contains(foldedNeedle) || loose(noteFolded).contains(looseNeedle)) return true
         }
         return person.container.toString() == foldedNeedle
     }

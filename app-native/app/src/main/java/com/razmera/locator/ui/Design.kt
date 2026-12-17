@@ -2,6 +2,7 @@ package com.razmera.locator.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -369,12 +370,12 @@ fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = 
         Modifier
             .fillMaxWidth()
             .padding(horizontal = Space.m)
-            .height(44.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(palette.searchBg)
-            .padding(horizontal = 14.dp),
+            .padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
             painterResource(R.drawable.ic_search),
@@ -382,28 +383,27 @@ fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = 
             tint = palette.ink2,
             modifier = Modifier.size(20.dp)
         )
-        Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) {
-                Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+        androidx.compose.foundation.text.BasicTextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+            cursorBrush = SolidColor(palette.ink),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+                    }
+                    inner()
+                }
             }
-            BasicTextField(
-                value = query,
-                onValueChange = onQuery,
-                singleLine = true,
-                textStyle = LocalTextStyle.current.merge(
-                    MaterialTheme.typography.bodyLarge.copy(color = palette.ink)
-                ),
-                cursorBrush = SolidColor(palette.ink),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        if (onVoice != null) {
-            MicButton(onText = onVoice)
-        }
+        )
+        if (onVoice != null) MicButton(onText = onVoice, filled = true)
         if (query.isNotEmpty()) {
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
                     .background(palette.ink)
                     .clickable { onQuery("") },
@@ -498,22 +498,30 @@ val NotDoneRed = Color(0xFFDC2626)
 
 @Composable
 fun StatusBadge(done: Boolean, onClick: (() -> Unit)? = null) {
-    val colour = if (done) DoneGreen else NotDoneRed
+    val palette = LocalPalette.current
+    val bg = if (done) palette.ink else palette.card
+    val fg = if (done) palette.bg else palette.ink
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(colour.copy(alpha = 0.14f))
+            .background(bg)
+            .then(if (!done) Modifier.border(1.dp, palette.ink.copy(alpha = 0.28f), RoundedCornerShape(50)) else Modifier)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Box(Modifier.size(7.dp).background(colour, CircleShape))
+        Icon(
+            painterResource(if (done) R.drawable.ic_check else R.drawable.ic_close),
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(13.dp)
+        )
         Text(
             if (done) "استلم" else "ما استلم",
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = colour
+            color = fg
         )
     }
 }

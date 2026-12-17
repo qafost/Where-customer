@@ -36,7 +36,7 @@ import com.razmera.locator.R
  * text editable. Nothing is recorded or stored — the words go straight into the input.
  */
 @Composable
-fun MicButton(onText: (String) -> Unit, onError: (String) -> Unit = {}) {
+fun MicButton(onText: (String) -> Unit, onError: (String) -> Unit = {}, filled: Boolean = false) {
     val context = LocalContext.current
     val palette = LocalPalette.current
     var listening by remember { mutableStateOf(false) }
@@ -112,9 +112,15 @@ fun MicButton(onText: (String) -> Unit, onError: (String) -> Unit = {}) {
 
     Box(
         Modifier
-            .size(30.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(if (listening) NotDoneRed else palette.searchBg)
+            .background(
+                when {
+                    listening -> NotDoneRed
+                    filled -> palette.ink
+                    else -> palette.searchBg
+                }
+            )
             .clickable {
                 if (listening) {
                     recognizer?.stopListening()
@@ -130,8 +136,8 @@ fun MicButton(onText: (String) -> Unit, onError: (String) -> Unit = {}) {
         Icon(
             painterResource(R.drawable.ic_mic),
             contentDescription = if (listening) "اقفل المايك" else "اكتب بالكلام",
-            tint = if (listening) Color.White else palette.ink2,
-            modifier = Modifier.size(18.dp)
+            tint = if (listening || filled) Color.White else palette.ink,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
