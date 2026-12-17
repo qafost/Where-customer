@@ -1981,13 +1981,22 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                         .padding(Space.gutter),
                     verticalAlignment = Alignment.Top
                 ) {
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
-                    )
-                    if (text.isEmpty()) Text("اسم\nاسم", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+                    Box(Modifier.weight(1f)) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
+                        )
+                        if (text.isEmpty()) Text("اسم\nاسم", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+                    }
+                    MicButton(onText = { spoken ->
+                        val clean = spoken.trim()
+                        if (clean.isNotEmpty()) {
+                            text = if (text.isBlank()) clean
+                            else text.trimEnd().trimEnd(',', '\n').trimEnd() + "\n" + clean
+                        }
+                    })
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.fillMaxWidth()) {
