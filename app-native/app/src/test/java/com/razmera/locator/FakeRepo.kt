@@ -32,7 +32,8 @@ class FakeRepo(
     )
 
     override fun search(query: String): Flow<List<PersonName>> = MutableStateFlow(
-        if (query.isBlank()) all.value else all.value.filter { it.name.contains(query.trim()) || it.container.toString() == query.trim() }
+        if (query.isBlank()) all.value
+        else all.value.filter { com.razmera.locator.data.Arabic.matches(it, com.razmera.locator.data.Arabic.fold(query.trim())) }
     )
 
     override fun inContainer(number: Int): Flow<List<PersonName>> = MutableStateFlow(all.value.filter { it.container == number })

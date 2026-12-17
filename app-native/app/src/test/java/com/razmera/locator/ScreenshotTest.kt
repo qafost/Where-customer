@@ -74,6 +74,32 @@ class ScreenshotTest {
     }
 
     @Test
+    fun searchdiacritics() {
+        val typed = "نُورَى"
+        shot("searchdiacritics") {
+            Frame(tab = com.razmera.locator.ui.Tab.Search) {
+                SearchScreen(
+                    repo = repo,
+                    query = typed,
+                    onQuery = {},
+                    results = sampleNames().filter {
+                        com.razmera.locator.data.Arabic.matches(it, com.razmera.locator.data.Arabic.fold(typed))
+                    },
+                    total = 109,
+                    containerCount = 13,
+                    staleDays = 7,
+                    labels = mapOf(7 to "الشحن والمرتجعات"),
+                    onOpen = {},
+                    onGoSync = {},
+                    onToggleDone = {},
+                    dark = false,
+                    onToggleTheme = {}
+                )
+            }
+        }
+    }
+
+    @Test
     fun search() {
         shot("search") {
             Frame(tab = com.razmera.locator.ui.Tab.Search) {
@@ -198,20 +224,6 @@ class ScreenshotTest {
         shot("addsheet") {
             Frame(tab = com.razmera.locator.ui.Tab.Containers, showBar = false) {
                 com.razmera.locator.ui.AddSheet(repo = repo, count = 13, onClose = {}, preview = true)
-            }
-        }
-    }
-
-    @Test
-    fun delivered() {
-        shot("delivered") {
-            Frame(tab = com.razmera.locator.ui.Tab.Containers) {
-                com.razmera.locator.ui.DeliveredScreen(
-                    people = sampleNames().filter { it.done },
-                    labels = mapOf(7 to "الشحن والمرتجعات"),
-                    onBack = {},
-                    onReturn = {}
-                )
             }
         }
     }

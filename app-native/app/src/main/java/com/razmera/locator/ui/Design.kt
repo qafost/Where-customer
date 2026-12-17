@@ -3,6 +3,7 @@ package com.razmera.locator.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -140,7 +141,8 @@ fun LargeHeader(
     title: String,
     subtitle: String?,
     trailing: @Composable (() -> Unit)? = null,
-    actions: (@Composable () -> Unit)? = null
+    actions: (@Composable () -> Unit)? = null,
+    leading: @Composable (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -148,6 +150,12 @@ fun LargeHeader(
             .padding(start = Space.gutter, end = Space.gutter, top = Space.m, bottom = Space.s)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // In RTL the first child sits at the right edge, so a back button passed here
+            // lands where an Arabic reader expects it.
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(Space.s))
+            }
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
@@ -233,6 +241,7 @@ fun IconTile(iconRes: Int, contentDescription: String?, tint: Color? = null) {
     )
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun RowItem(
     leading: @Composable () -> Unit,
@@ -240,14 +249,21 @@ fun RowItem(
     subtitle: String?,
     subtitleColor: Color? = null,
     trailing: @Composable (() -> Unit)? = null,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null
 ) {
     val palette = LocalPalette.current
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = Size.row)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                when {
+                    onClick != null && onLongClick != null -> Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    onClick != null -> Modifier.clickable(onClick = onClick)
+                    else -> Modifier
+                }
+            )
             .padding(horizontal = Space.gutter, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -347,7 +363,7 @@ fun SectionLabel(text: String) {
 }
 
 @Composable
-fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = "اسم الزبونة") {
+fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = "اسم الزبونة", onVoice: ((String) -> Unit)? = null) {
     val palette = LocalPalette.current
     Row(
         Modifier
@@ -381,13 +397,25 @@ fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = 
                 modifier = Modifier.fillMaxWidth()
             )
         }
+        if (onVoice != null) {
+            MicButton(onText = onVoice)
+        }
         if (query.isNotEmpty()) {
-            Text(
-                "مسح",
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.tint,
-                modifier = Modifier.clickable { onQuery("") }.padding(vertical = 8.dp)
-            )
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(palette.ink)
+                    .clickable { onQuery("") },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_close),
+                    contentDescription = "امسح البحث",
+                    tint = palette.bg,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

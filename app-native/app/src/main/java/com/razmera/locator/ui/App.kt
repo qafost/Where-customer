@@ -41,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -98,7 +99,6 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
     var showAdd by remember { mutableStateOf(false) }
-    var showDelivered by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PersonName?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -111,7 +111,6 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     val results by repo.search(query).collectAsState(initial = emptyList())
     val total by repo.count().collectAsState(initial = 0)
     val allNames by repo.allNamesFlow().collectAsState(initial = emptyList())
-    val delivered = remember(allNames) { allNames.filter { it.done } }
     val settings by repo.settings().collectAsState(initial = null)
     val containerCount = settings?.containerCount ?: 13
     val rackLabels = repo.labels(settings)
@@ -125,24 +124,16 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
         onAdd = { showAdd = true },
         showBar = !keyboardOpen
     ) {
-        val pages = listOf(Tab.Search, Tab.Containers, Tab.Log, Tab.Sync)
-        val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = 0) { pages.size }
         LaunchedEffect(tab) {
-            val target = pages.indexOf(tab)
-            if (target >= 0 && target != pagerState.currentPage) pagerState.animateScrollToPage(target)
-        }
-        LaunchedEffect(pagerState.currentPage) {
-            val page = pages[pagerState.currentPage]
-            if (page != tab) tab = page
-            if (page != Tab.Search && query.isNotEmpty()) query = ""
+            if (tab != Tab.Search && query.isNotEmpty()) query = ""
         }
         Box(Modifier.fillMaxSize()) {
-            androidx.compose.foundation.pager.HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = openContainer == null,
-                modifier = Modifier.fillMaxSize()
-            ) { page ->
-                when (pages[page]) {
+            androidx.compose.animation.Crossfade(
+                targetState = tab,
+                animationSpec = androidx.compose.animation.core.tween(150),
+                label = "tab"
+            ) { current ->
+                when (current) {
                     Tab.Search -> SearchScreen(
                         repo = repo,
                         staleDays = settings?.staleDays ?: 0,
@@ -162,8 +153,6 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                         count = containerCount,
                         repo = repo,
                         total = total,
-                        deliveredCount = delivered.size,
-                        onOpenDelivered = { showDelivered = true },
                         labels = rackLabels,
                         onOpen = { openContainer = it },
                         onAddRack = { scope.launch { repo.addRack(containerCount + 1) } },
@@ -175,14 +164,6 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                     Tab.Sync -> SyncScreen(repo, scope, context)
                     Tab.Import -> ImportScreen(repo, scope, containerCount)
                 }
-            }
-            if (showDelivered) {
-                DeliveredScreen(
-                    people = delivered,
-                    labels = rackLabels,
-                    onBack = { showDelivered = false },
-                    onReturn = { person -> scope.launch { repo.setDone(person, false) } }
-                )
             }
             val rack = openContainer
             if (rack != null) {
@@ -370,7 +351,7 @@ internal fun SearchScreen(
                 }
             }
         )
-        SearchField(query = query, onQuery = onQuery)
+        SearchField(query = query, onQuery = onQuery, onVoice = onQuery)
 
         if (query.isBlank()) {
             if (recentList.isNotEmpty()) {
@@ -587,63 +568,86 @@ private fun SwipeRow(
 ) {
     val scope = rememberCoroutineScope()
     val offset = remember { androidx.compose.animation.core.Animatable(previewOffset ?: 0f) }
-    val limit = with(androidx.compose.ui.platform.LocalDensity.current) { 140.dp.toPx() }
-    val trigger = with(androidx.compose.ui.platform.LocalDensity.current) { 92.dp.toPx() }
-    val positive = previewLabel?.let { it == "done" } ?: (offset.value > 12f)
-    val negative = previewLabel?.let { it == "undone" } ?: (offset.value < -12f)
-    // RTL mirrors Modifier.offset, which would slide the row away from the finger, so the row
-    // moves with absoluteOffset and the label sits in the gap it opens: right drag -> gap at the
-    // left (CenterEnd in RTL), left drag -> gap at the right (CenterStart in RTL).
-    val labelAlign = if (positive) Alignment.CenterEnd else Alignment.CenterStart
-    Box(Modifier.fillMaxWidth()) {
-        if (positive) {
-            Row(
-                Modifier
-                    .align(labelAlign)
-                    .padding(horizontal = Space.gutter),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = DoneGreen, modifier = Modifier.size(18.dp))
-                Text("استلم", style = MaterialTheme.typography.labelLarge, color = DoneGreen)
-            }
-        } else if (negative) {
-            Row(
-                Modifier
-                    .align(labelAlign)
-                    .padding(horizontal = Space.gutter),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = NotDoneRed, modifier = Modifier.size(18.dp))
-                Text("ما استلم", style = MaterialTheme.typography.labelLarge, color = NotDoneRed)
-            }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val limit = with(density) { 150.dp.toPx() }
+    val trigger = with(density) { 92.dp.toPx() }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val armed = remember { intArrayOf(0) }
+    val palette = LocalPalette.current
+    // Everything that depends on the drag is read inside graphicsLayer (draw phase), so a drag
+    // never recomposes or re-lays-out the row or the list behind it.
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Size.cardRadius))
+            .background(palette.card)
+    ) {
+        Row(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .graphicsLayer { alpha = if (offset.value > 8f) 1f else 0f }
+                .padding(horizontal = Space.gutter),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = DoneGreen, modifier = Modifier.size(18.dp))
+            Text("استلم", style = MaterialTheme.typography.labelLarge, color = DoneGreen)
+        }
+        Row(
+            Modifier
+                .align(Alignment.CenterStart)
+                .graphicsLayer { alpha = if (offset.value < -8f) 1f else 0f }
+                .padding(horizontal = Space.gutter),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = NotDoneRed, modifier = Modifier.size(18.dp))
+            Text("ما استلم", style = MaterialTheme.typography.labelLarge, color = NotDoneRed)
         }
         Box(
             Modifier
-                .absoluteOffset { androidx.compose.ui.unit.IntOffset(offset.value.roundToInt(), 0) }
-                .background(LocalPalette.current.card)
-                .pointerInput(Unit) {
+                .graphicsLayer { translationX = offset.value }
+                .background(palette.card)
+                .pointerInput(trigger, limit) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             scope.launch {
-                                when {
-                                    offset.value > trigger -> { offset.animateTo(0f); onSwipeRight() }
-                                    offset.value < -trigger -> { offset.animateTo(0f); onSwipeLeft() }
-                                    else -> offset.animateTo(0f)
+                                val settled = when {
+                                    offset.value > trigger -> 1
+                                    offset.value < -trigger -> -1
+                                    else -> 0
+                                }
+                                armed[0] = 0
+                                if (settled == 0) {
+                                    offset.animateTo(0f, androidx.compose.animation.core.tween(150))
+                                } else {
+                                    offset.animateTo(settled * limit, androidx.compose.animation.core.tween(130))
+                                    offset.snapTo(0f)
+                                    if (settled > 0) onSwipeRight() else onSwipeLeft()
                                 }
                             }
                         }
                     ) { change, drag ->
                         change.consume()
-                        scope.launch { offset.snapTo((offset.value + drag).coerceIn(-limit, limit)) }
+                        scope.launch {
+                            val next = (offset.value + drag).coerceIn(-limit, limit)
+                            offset.snapTo(next)
+                            val now = when {
+                                next > trigger -> 1
+                                next < -trigger -> -1
+                                else -> 0
+                            }
+                            if (now != armed[0]) {
+                                armed[0] = now
+                                if (now != 0) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            }
+                        }
                     }
                 }
         ) { content() }
     }
 }
 
-/** Screenshot-only: the same row, parked at a given drag offset. */
 @Composable
 internal fun SwipeRowPreview(offsetDp: Float, label: String? = null, content: @Composable () -> Unit) {
     SwipeRow(
@@ -667,8 +671,6 @@ internal fun ContainersScreen(
     labels: Map<Int, String>,
     shippingRack: Int = 0,
     onToggleShipping: (Int) -> Unit = {},
-    deliveredCount: Int = 0,
-    onOpenDelivered: () -> Unit = {}
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -727,26 +729,6 @@ internal fun ContainersScreen(
                     onToggleShipping = { onToggleShipping(number) },
                     onClick = { onOpen(number) }
                 )
-            }
-            if (deliveredCount > 0) {
-                item {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(104.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(palette.card)
-                            .clickable(onClick = onOpenDelivered)
-                            .padding(Space.s),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("✓", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = DoneGreen)
-                        Spacer(Modifier.height(4.dp))
-                        Text("المستلمين", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.ink)
-                        Text("$deliveredCount", fontSize = 11.sp, color = palette.ink2)
-                    }
-                }
             }
         }
     }
