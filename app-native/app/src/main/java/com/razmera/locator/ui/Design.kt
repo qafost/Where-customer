@@ -3,7 +3,6 @@ package com.razmera.locator.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -234,7 +233,6 @@ fun IconTile(iconRes: Int, contentDescription: String?, tint: Color? = null) {
     )
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun RowItem(
     leading: @Composable () -> Unit,
@@ -242,21 +240,14 @@ fun RowItem(
     subtitle: String?,
     subtitleColor: Color? = null,
     trailing: @Composable (() -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null
 ) {
     val palette = LocalPalette.current
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = Size.row)
-            .then(
-                when {
-                    onClick != null && onLongClick != null -> Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                    onClick != null -> Modifier.clickable(onClick = onClick)
-                    else -> Modifier
-                }
-            )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = Space.gutter, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -391,21 +382,12 @@ fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = 
             )
         }
         if (query.isNotEmpty()) {
-            Box(
-                Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(palette.ink)
-                    .clickable { onQuery("") },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_close),
-                    contentDescription = "امسح البحث",
-                    tint = palette.bg,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+            Text(
+                "مسح",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.tint,
+                modifier = Modifier.clickable { onQuery("") }.padding(vertical = 8.dp)
+            )
         }
     }
 }
