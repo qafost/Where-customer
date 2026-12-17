@@ -28,7 +28,7 @@ class ScreenshotTest {
 
     private val repo = FakeRepo()
     private val outDir = java.io.File("/downloads/shots").apply { mkdirs() }
-    private val images = java.io.File("/downloads/app-native/app/build/reports/paparazzi/release/images")
+    private val images = java.io.File("/workspace/app-native/app/build/reports/paparazzi/release/images")
 
     /** Snapshot + copy it out with a readable file name. */
     private fun shot(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
@@ -172,6 +172,29 @@ class ScreenshotTest {
                     rackCount = 13,
                     onClose = noop,
                     preview = true
+                )
+            }
+        }
+    }
+
+    @Test
+    fun addsheet() {
+        shot("addsheet") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers, showBar = false) {
+                com.razmera.locator.ui.AddSheet(repo = repo, count = 13, onClose = {}, preview = true)
+            }
+        }
+    }
+
+    @Test
+    fun delivered() {
+        shot("delivered") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers) {
+                com.razmera.locator.ui.DeliveredScreen(
+                    people = sampleNames().filter { it.done },
+                    labels = mapOf(7 to "الشحن والمرتجعات"),
+                    onBack = {},
+                    onReturn = {}
                 )
             }
         }

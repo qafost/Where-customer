@@ -42,6 +42,8 @@ interface LocatorRepo {
     suspend fun addMany(text: String, container: Int): Int
     suspend fun delete(id: String)
     suspend fun join(code: String): Result<Int>
+    suspend fun previewSync(): Result<SyncPreview>
+    suspend fun unlinkCode(): Result<Int>
     suspend fun sync(): Result<SyncReport>
     suspend fun undo(entry: LogEntry): Boolean
     suspend fun clearLog()

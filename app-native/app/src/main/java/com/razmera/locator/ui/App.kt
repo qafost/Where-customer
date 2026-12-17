@@ -1362,7 +1362,7 @@ private fun LogRow(entry: LogEntry, onUndo: (() -> Unit)? = null) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(palette.card)
+                        .background(palette.tint.copy(alpha = 0.12f))
                         .clickable { onUndo?.invoke() }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
@@ -1378,8 +1378,19 @@ private fun LogRow(entry: LogEntry, onUndo: (() -> Unit)? = null) {
 private fun actionLabel(action: String): String = when (action) {
     "add" -> "إضافة"
     "delete" -> "حذف"
+    "move" -> "نقل"
+    "done" -> "استلمت"
+    "undone" -> "رجعت ما استلمت"
+    "delivered" -> "تم التسليم"
+    "shipped" -> "اتشحت"
+    "returned" -> "مرتجع"
+    "ready" -> "جاهز للشحن"
+    "undo" -> "تراجع عن"
     "sync" -> "مزامنة"
     "import" -> "استيراد"
+    "unlink" -> "فصل الكود"
+    "set-shipping" -> "تعيين راك الشحن"
+    "unset-shipping" -> "إلغاء راك الشحن"
     else -> action
 }
 
@@ -1447,7 +1458,12 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var hasBackup by remember { mutableStateOf(repo.backupExists()) }
+    var preview by remember { mutableStateOf<com.razmera.locator.data.SyncPreview?>(null) }
+    var confirmCode by remember { mutableStateOf("") }
+    var nameCount by remember { mutableStateOf(0) }
     val s: Settings? = settings
+    val everyName by repo.allNamesFlow().collectAsState(initial = emptyList())
+    LaunchedEffect(everyName) { nameCount = everyName.size }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         LargeHeader(title = "المزامنة", subtitle = "آخر مزامنة · ${timeText(s?.lastSync ?: 0L)}")
@@ -1515,6 +1531,96 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotEmpty()) {
                 Text(status, style = MaterialTheme.typography.bodySmall, color = palette.ink)
+            }
+        }
+
+        SettingCard("اللي هيحصل قبل المزامنة") {
+            Text(
+                "بنحسب الأول من غير ما نلمس حاجة: كام اسم هيتضاف، كام هيتحدّث، كام هيتشال.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
+            preview?.let { p ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(p.headline, style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+                    Text(
+                        "الجهاز: ${p.localTotal} اسم · السحابة: ${p.remoteTotal} اسم · نسخة السحابة ${p.rev}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.ink2
+                    )
+                    if (p.remoteUpdatedAt > 0L) {
+                        Text("آخر كتابة على السحابة · ${timeText(p.remoteUpdatedAt)}", style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Box(Modifier.weight(1f)) {
+                    GhostButton("احسب الأول", enabled = !busy) {
+                        busy = true
+                        scope.launch {
+                            preview = repo.previewSync().getOrNull()
+                            status = if (preview == null) "مش قادر أقرا السحابة — اتأكد من النت والكود" else ""
+                            busy = false
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    PrimaryButton("زامن", enabled = !busy && s?.storeCode?.isNotBlank() == true) {
+                        busy = true
+                        scope.launch {
+                            val result = repo.sync()
+                            status = result.fold({ it.message }, { "فشلت المزامنة: " + (it.message ?: "سبب غير معروف") })
+                            preview = repo.previewSync().getOrNull()
+                            busy = false
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingCard("مسح الكود من الجهاز") {
+            Text(
+                "ده بيفصل التليفون عن الكود الحالي ويديله كود جديد. الأسماء اللي على الجهاز بتفضل زي ما هي، ونسخة السحابة القديمة مش بتتمسح من هنا.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
+            val current = s?.storeCode.orEmpty()
+            Text(
+                if (nameCount > 0) "على الجهاز $nameCount اسم — هيفضلوا مكانهم" else "مفيش أسماء على الجهاز",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.searchBg)
+                    .padding(horizontal = Space.m),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (confirmCode.isEmpty()) {
+                    Text("اكتب الكود $current عشان تأكد", style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = confirmCode,
+                    onValueChange = { confirmCode = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(6) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            GhostButton("امسح الكود واعمل جديد", enabled = confirmCode == current && current.isNotEmpty()) {
+                busy = true
+                scope.launch {
+                    val result = repo.unlinkCode()
+                    status = result.fold(
+                        { "اتفصل الكود القديم واتعمل كود جديد — الأسماء $it زي ما هي" },
+                        { "فشل: " + (it.message ?: "سبب غير معروف") }
+                    )
+                    confirmCode = ""
+                    busy = false
+                }
             }
         }
 
@@ -1669,7 +1775,7 @@ private fun ImportScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineS
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit) {
+internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, preview: Boolean = false) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("add", Context.MODE_PRIVATE) }
@@ -1680,15 +1786,25 @@ private fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit) {
     val lines = remember(text) { text.split("\n", ",").count { it.trim().isNotEmpty() } }
     LaunchedEffect(count) { counts = repo.rackCounts() }
 
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = palette.bg
-    ) {
+    val body: @Composable () -> Unit = {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = Space.m),
+            Modifier
+                .fillMaxWidth()
+                .then(if (preview) Modifier.padding(top = 14.dp) else Modifier)
+                .padding(horizontal = Space.m),
             verticalArrangement = Arrangement.spacedBy(Space.m)
         ) {
+            if (preview) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.ink2.copy(alpha = 0.3f))
+                    )
+                }
+            }
             Text("أضف أسماء", style = MaterialTheme.typography.titleLarge, color = palette.ink)
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Space.s),
@@ -1749,6 +1865,15 @@ private fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(Space.m))
         }
+    }
+    if (preview) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = palette.bg) { body() }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onClose,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.bg
+        ) { body() }
     }
 }
 

@@ -4,6 +4,8 @@ import com.razmera.locator.data.LocatorRepo
 import com.razmera.locator.data.LogEntry
 import com.razmera.locator.data.PersonName
 import com.razmera.locator.data.Settings
+import com.razmera.locator.data.SyncPreview
+import com.razmera.locator.data.SyncReport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -16,9 +18,16 @@ class FakeRepo(
     private val settingsFlow = MutableStateFlow(state)
     private val logFlow = MutableStateFlow(
         listOf(
-            LogEntry(id = 1, action = "add", name = "نورا مجدي", container = 2, device = "KD6PX7FB"),
+            LogEntry(
+                id = 1, action = "done", name = "نورا مجدي", container = 2, device = "KD6PX7FB",
+                before = "{\"id\":\"n:نورا مجدي#2\",\"name\":\"نورا مجدي\",\"container\":2,\"done\":false,\"note\":\"\",\"addedAt\":1797000000000,\"kind\":\"normal\",\"status\":\"\"}",
+                after = "{\"id\":\"n:نورا مجدي#2\",\"name\":\"نورا مجدي\",\"container\":2,\"done\":true,\"note\":\"\",\"addedAt\":1797000000000,\"kind\":\"normal\",\"status\":\"\"}"
+            ),
             LogEntry(id = 2, action = "sync", name = "109 اسم", at = System.currentTimeMillis() - 3_600_000),
-            LogEntry(id = 3, action = "delete", name = "سارة فتحي", container = 6)
+            LogEntry(
+                id = 3, action = "delete", name = "سارة فتحي", container = 6,
+                before = "{\"id\":\"n:سارة فتحي#6\",\"name\":\"سارة فتحي\",\"container\":6,\"done\":false,\"note\":\"\",\"addedAt\":1797000000000,\"kind\":\"normal\",\"status\":\"\"}"
+            )
         )
     )
 
@@ -49,6 +58,8 @@ class FakeRepo(
     override suspend fun countStale(days: Int): Int = 3
     override fun allNamesFlow(): kotlinx.coroutines.flow.Flow<List<PersonName>> = kotlinx.coroutines.flow.flowOf(sampleNames())
     override suspend fun undo(entry: LogEntry): Boolean = true
+    override suspend fun previewSync(): Result<SyncPreview> = Result.success(SyncPreview(109, 98, 11, 3, 0, 426, 0L))
+    override suspend fun unlinkCode(): Result<Int> = Result.success(109)
     override suspend fun rackCounts(): Map<Int, Int> = sampleNames().groupingBy { it.container }.eachCount()
     override suspend fun allNames(): List<PersonName> = all.value
     override suspend fun rename(person: PersonName, name: String) {}

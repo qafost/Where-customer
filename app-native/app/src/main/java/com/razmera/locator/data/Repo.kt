@@ -408,6 +408,70 @@ class Repo(private val context: Context) : LocatorRepo {
         true
     }
 
+    /** Read-only: pull the cloud copy and say what a sync would change. Nothing is written. */
+    override suspend fun previewSync(): Result<SyncPreview> = withContext(Dispatchers.IO) {
+        try {
+            val settings = ensureSettings()
+            if (settings.storeCode.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("مفيش كود متجر — اربط المتجر الأول"))
+            }
+            val remote = sync.pull(settings.storeCode)
+                ?: return@withContext Result.success(SyncPreview(db.names().all().size, 0, db.names().all().size, 0, 0, 0, 0L))
+            val remoteNames = Payload.parse(remote.payload ?: "")
+            val local = db.names().all()
+            val merged = merge(local, remoteNames)
+            val remoteKeys = remoteNames.map { identity(it) }.toHashSet()
+            val localKeys = local.map { identity(it) }.toHashSet()
+            val toAdd = merged.count { identity(it) !in localKeys }
+            val toRemove = local.count { identity(it) !in merged.map { m -> identity(m) }.toHashSet() }
+            val toUpdate = merged.count { item ->
+                local.firstOrNull { identity(it) == identity(item) }?.let { mine ->
+                    mine.done != item.done || mine.status != item.status ||
+                        mine.addedAt != item.addedAt || mine.name != item.name
+                } ?: false
+            }
+            Result.success(
+                SyncPreview(
+                    localTotal = local.size,
+                    remoteTotal = remoteNames.size,
+                    toAdd = toAdd,
+                    toUpdate = toUpdate,
+                    toRemove = toRemove,
+                    rev = remote.rev,
+                    remoteUpdatedAt = remote.updatedAt
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "تعذّر قراءة السحابة", e))
+        }
+    }
+
+    /**
+     * Unlink this phone from its store code: local names stay exactly as they are, the cloud
+     * copy is not deleted (the rules do not allow it), and a fresh code is issued for new links.
+     */
+    override suspend fun unlinkCode(): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val settings = ensureSettings()
+            val count = db.names().all().size
+            db.settings().save(
+                settings.copy(
+                    storeCode = randomCode(6),
+                    rev = 0,
+                    updatedAt = 0L,
+                    lastSync = 0L,
+                    dirty = true
+                )
+            )
+            db.log().add(LogEntry(action = "unlink", name = "${settings.storeCode} · $count اسم"))
+            markDirty()
+            saveAll()
+            Result.success(count)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /** Keys an entry by who it is and where it lives, so two devices agree on identity. */
     private fun identity(person: PersonName) = person.kind + "|" + person.name.trim() + "|" + person.container
 
