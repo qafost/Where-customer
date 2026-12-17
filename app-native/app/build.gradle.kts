@@ -26,8 +26,8 @@ android {
         applicationId = "com.razmera.locator"
         minSdk = 24
         targetSdk = 34
-        versionCode = 37
-        versionName = "3.13.1"
+        versionCode = 38
+        versionName = "3.13.2"
         buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseProps.getProperty("apiKey", "REPLACE_WITH_FIREBASE_API_KEY")}\"")
         buildConfigField("String", "FIREBASE_PROJECT", "\"${firebaseProps.getProperty("project", "where-customer")}\"")
     }
@@ -45,6 +45,9 @@ android {
 
     buildTypes {
         release {
+            // R8 stays off until a minified build can be smoke-tested on a real phone: a release
+            // that crashes on launch is worse than a slow one. The rules are ready in
+            // proguard-rules.pro for that build.
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
         }

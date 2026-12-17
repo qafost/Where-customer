@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.ime
@@ -40,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -567,13 +570,26 @@ private fun SwipeRow(
     content: @Composable () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val offset = remember { androidx.compose.animation.core.Animatable(previewOffset ?: 0f) }
+    val offset = remember { androidx.compose.runtime.mutableFloatStateOf(previewOffset ?: 0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val limit = with(density) { 150.dp.toPx() }
     val trigger = with(density) { 92.dp.toPx() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val armed = remember { intArrayOf(0) }
     val palette = LocalPalette.current
+    val dragState = androidx.compose.foundation.gestures.rememberDraggableState { delta ->
+        // Synchronous: the row follows the finger inside the same frame, no coroutine per event.
+        offset.floatValue = (offset.floatValue + delta).coerceIn(-limit, limit)
+        val now = when {
+            offset.floatValue > trigger -> 1
+            offset.floatValue < -trigger -> -1
+            else -> 0
+        }
+        if (now != armed[0]) {
+            armed[0] = now
+            if (now != 0) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        }
+    }
     // Everything that depends on the drag is read inside graphicsLayer (draw phase), so a drag
     // never recomposes or re-lays-out the row or the list behind it.
     Box(
@@ -585,7 +601,7 @@ private fun SwipeRow(
         Row(
             Modifier
                 .align(Alignment.CenterEnd)
-                .graphicsLayer { alpha = if (offset.value > 8f) 1f else 0f }
+                .graphicsLayer { alpha = (offset.floatValue / (trigger * 0.6f)).coerceIn(0f, 1f) }
                 .padding(horizontal = Space.gutter),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -596,7 +612,7 @@ private fun SwipeRow(
         Row(
             Modifier
                 .align(Alignment.CenterStart)
-                .graphicsLayer { alpha = if (offset.value < -8f) 1f else 0f }
+                .graphicsLayer { alpha = (-offset.floatValue / (trigger * 0.6f)).coerceIn(0f, 1f) }
                 .padding(horizontal = Space.gutter),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -606,44 +622,38 @@ private fun SwipeRow(
         }
         Box(
             Modifier
-                .graphicsLayer { translationX = offset.value }
+                .graphicsLayer { translationX = offset.floatValue }
                 .background(palette.card)
-                .pointerInput(trigger, limit) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            scope.launch {
-                                val settled = when {
-                                    offset.value > trigger -> 1
-                                    offset.value < -trigger -> -1
-                                    else -> 0
-                                }
-                                armed[0] = 0
-                                if (settled == 0) {
-                                    offset.animateTo(0f, androidx.compose.animation.core.tween(150))
-                                } else {
-                                    offset.animateTo(settled * limit, androidx.compose.animation.core.tween(130))
-                                    offset.snapTo(0f)
-                                    if (settled > 0) onSwipeRight() else onSwipeLeft()
-                                }
-                            }
-                        }
-                    ) { change, drag ->
-                        change.consume()
+                .draggable(
+                    state = dragState,
+                    orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
+                    startDragImmediately = true,
+                    onDragStopped = {
                         scope.launch {
-                            val next = (offset.value + drag).coerceIn(-limit, limit)
-                            offset.snapTo(next)
-                            val now = when {
-                                next > trigger -> 1
-                                next < -trigger -> -1
+                            val settled = when {
+                                offset.floatValue > trigger -> 1
+                                offset.floatValue < -trigger -> -1
                                 else -> 0
                             }
-                            if (now != armed[0]) {
-                                armed[0] = now
-                                if (now != 0) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            armed[0] = 0
+                            if (settled == 0) {
+                                androidx.compose.animation.core.animate(
+                                    initialValue = offset.floatValue,
+                                    targetValue = 0f,
+                                    animationSpec = androidx.compose.animation.core.tween(150)
+                                ) { v, _ -> offset.floatValue = v }
+                            } else {
+                                androidx.compose.animation.core.animate(
+                                    initialValue = offset.floatValue,
+                                    targetValue = settled * limit,
+                                    animationSpec = androidx.compose.animation.core.tween(120)
+                                ) { v, _ -> offset.floatValue = v }
+                                offset.floatValue = 0f
+                                if (settled > 0) onSwipeRight() else onSwipeLeft()
                             }
                         }
                     }
-                }
+                )
         ) { content() }
     }
 }
@@ -1019,11 +1029,11 @@ internal fun ContainerScreen(
         } else {
             CardBox {
                 LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 96.dp else 24.dp)) {
-                    items(shown, key = { it.id }) { person ->
+                    items(shown, key = { it.id }, contentType = { "person" }) { person ->
                         val isSelected = selected.contains(person.id)
                         SwipeRow(
-                            onSwipeRight = { if (!person.done) onToggleDone(person) },
-                            onSwipeLeft = { if (person.done) onToggleDone(person) }
+                            onSwipeRight = { scope.launch { repo.setDone(person, true) } },
+                            onSwipeLeft = { scope.launch { repo.setDone(person, false) } }
                         ) {
                         PersonRow(
                             person = person,
@@ -1287,7 +1297,7 @@ internal fun ShippingRackScreen(
                 contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(Space.s)
             ) {
-                items(shown, key = { it.id }) { person ->
+                items(shown, key = { it.id }, contentType = { "person" }) { person ->
                     ShippingCard(
                         person = person,
                         staleDays = staleDays,
@@ -1918,8 +1928,10 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
     var text by remember { mutableStateOf("") }
     var container by remember { mutableStateOf(prefs.getInt("lastRack", 1).coerceIn(1, count.coerceAtLeast(1))) }
     var counts by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    var added by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     val lines = remember(text) { text.split("\n", ",").count { it.trim().isNotEmpty() } }
+    val focus = remember { FocusRequester() }
     LaunchedEffect(count) { counts = repo.rackCounts() }
 
     val body: @Composable () -> Unit = {
@@ -1986,7 +1998,7 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                             value = text,
                             onValueChange = { text = it },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp).focusRequester(focus)
                         )
                         if (text.isEmpty()) Text("اسم\nاسم", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
                     }
@@ -1999,11 +2011,25 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                     })
                 }
             }
+            if (added > 0) {
+                Text(
+                    "اتضاف ${Arabic.names(added)} — الشيت مفتوح، كمّل",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DoneGreen
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) {
                     PrimaryButton(if (lines > 0) "أضف $lines اسم" else "أضف", enabled = lines > 0) {
+                        val batch = lines
                         prefs.edit().putInt("lastRack", container).apply()
-                        scope.launch { repo.addMany(text, container); onClose() }
+                        scope.launch {
+                            repo.addMany(text, container)
+                            text = ""
+                            added += batch
+                            counts = repo.rackCounts()
+                            runCatching { focus.requestFocus() }
+                        }
                     }
                 }
                 GhostButton("إلغاء", onClick = onClose)
