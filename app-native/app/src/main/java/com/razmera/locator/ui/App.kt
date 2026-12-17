@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 import com.razmera.locator.R
 import com.razmera.locator.data.LogEntry
@@ -508,7 +510,8 @@ internal fun PersonRow(
     label: String = "",
     onClick: () -> Unit,
     onToggle: (() -> Unit)? = null,
-    selected: Boolean? = null
+    selected: Boolean? = null,
+    onLongClick: (() -> Unit)? = null
 ) {
     val palette = LocalPalette.current
     val colour = rackColor(person.container)
@@ -550,6 +553,7 @@ internal fun PersonRow(
         title = person.name,
         subtitle = subtitle,
         subtitleColor = if (stale) NotDoneRed else null,
+        onLongClick = onLongClick,
         trailing = {
             if (selected == null) {
                 Row(
@@ -582,6 +586,65 @@ internal fun PersonRow(
 
 @Composable
 private fun paletteOf() = LocalPalette.current
+
+/**
+ * A row you can drag: right = استلم, left = ما استلم. The background says what will happen
+ * before the finger is lifted, and nothing happens under the threshold.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SwipeRow(
+    onSwipeRight: () -> Unit,
+    onSwipeLeft: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val offset = remember { androidx.compose.animation.core.Animatable(0f) }
+    val limit = with(androidx.compose.ui.platform.LocalDensity.current) { 140.dp.toPx() }
+    val trigger = with(androidx.compose.ui.platform.LocalDensity.current) { 92.dp.toPx() }
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .matchParentSize()
+                .padding(horizontal = Space.gutter),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (offset.value >= 0) Arrangement.Start else Arrangement.End
+        ) {
+            if (offset.value > 12f) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = DoneGreen, modifier = Modifier.size(18.dp))
+                    Text("استلم", style = MaterialTheme.typography.labelLarge, color = DoneGreen)
+                }
+            } else if (offset.value < -12f) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = NotDoneRed, modifier = Modifier.size(18.dp))
+                    Text("ما استلم", style = MaterialTheme.typography.labelLarge, color = NotDoneRed)
+                }
+            }
+        }
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(offset.value.roundToInt(), 0) }
+                .background(LocalPalette.current.card)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                when {
+                                    offset.value > trigger -> { offset.animateTo(0f); onSwipeRight() }
+                                    offset.value < -trigger -> { offset.animateTo(0f); onSwipeLeft() }
+                                    else -> offset.animateTo(0f)
+                                }
+                            }
+                        }
+                    ) { change, drag ->
+                        change.consume()
+                        scope.launch { offset.snapTo((offset.value + drag).coerceIn(-limit, limit)) }
+                    }
+                }
+        ) { content() }
+    }
+}
 
 // ---------------------------------------------------------------- containers
 
@@ -728,6 +791,40 @@ internal fun ContainersScreen(
 }
 
 @Composable
+private fun RackAction(
+    text: String,
+    icon: Int,
+    modifier: Modifier = Modifier,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LocalPalette.current
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.card)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = null,
+            tint = if (danger) NotDoneRed else palette.ink,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (danger) NotDoneRed else palette.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun ContainerTile(
     number: Int,
     size: Int,
@@ -829,6 +926,7 @@ internal fun ContainerScreen(
     var moveTo by remember { mutableStateOf<Boolean>(false) }
     var editingLabel by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<PersonName?>(null) }
     var labelText by remember { mutableStateOf(label) }
 
     val shown = when (filter) {
@@ -857,22 +955,38 @@ internal fun ContainerScreen(
             title = "راك $number",
             subtitle = if (label.isEmpty()) "${names.size} اسم · $delivered استلم"
             else "$label · ${names.size} اسم · $delivered استلم",
-            actions = {
-                androidx.compose.foundation.layout.FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s),
-                    verticalArrangement = Arrangement.spacedBy(Space.s)
+            trailing = {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(palette.card)
+                        .clickable { onBack() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    PillButton("رجوع") { onBack() }
-                    PillButton("لافتة") { labelText = label; editingLabel = true }
-                    PillButton(if (selecting) "إلغاء" else "تحديد") {
-                        selecting = !selecting
-                        selected.clear()
-                    }
-                    PillButton("حذف الراك") { confirmDelete = true }
+                    Icon(
+                        painterResource(R.drawable.ic_chevron),
+                        contentDescription = "رجوع",
+                        tint = palette.ink,
+                        modifier = Modifier.size(18.dp).rotate(180f)
+                    )
                 }
             }
         )
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            RackAction("لافتة", R.drawable.ic_box, Modifier.weight(1f)) { labelText = label; editingLabel = true }
+            RackAction(if (selecting) "إلغاء" else "تحديد", R.drawable.ic_check, Modifier.weight(1f)) {
+                selecting = !selecting
+                selected.clear()
+            }
+            RackAction("حذف الراك", R.drawable.ic_close, Modifier.weight(1f), danger = true) { confirmDelete = true }
+        }
 
         Row(
             Modifier.padding(horizontal = Space.m).padding(bottom = Space.s),
@@ -914,6 +1028,10 @@ internal fun ContainerScreen(
                 LazyColumn(contentPadding = PaddingValues(bottom = if (selecting) 96.dp else 24.dp)) {
                     items(shown, key = { it.id }) { person ->
                         val isSelected = selected.contains(person.id)
+                        SwipeRow(
+                            onSwipeRight = { if (!person.done) onToggleDone(person) },
+                            onSwipeLeft = { if (person.done) onToggleDone(person) }
+                        ) {
                         PersonRow(
                             person = person,
                             query = "",
@@ -925,8 +1043,10 @@ internal fun ContainerScreen(
                                     if (isSelected) selected.remove(person.id) else selected.add(person.id)
                                 } else onEdit(person)
                             },
-                            onToggle = { onToggleDone(person) }
+                            onToggle = { onToggleDone(person) },
+                            onLongClick = if (selecting) null else { { pendingDelete = person } }
                         )
+                        }
                         if (person != shown.last()) ThinDivider()
                     }
                 }
@@ -958,6 +1078,29 @@ internal fun ContainerScreen(
                 }
             }
         }
+    }
+
+    pendingDelete?.let { victim ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("تحذف ${victim.name}؟") },
+            text = { Text("هتتشال من راك $number. تقدر ترجّعها من السجل في أي وقت.") },
+            confirmButton = {
+                Text(
+                    "احذف",
+                    color = NotDoneRed,
+                    modifier = Modifier
+                        .clickable {
+                            scope.launch { repo.remove(victim) }
+                            pendingDelete = null
+                        }
+                        .padding(Space.s)
+                )
+            },
+            dismissButton = {
+                Text("إلغاء", modifier = Modifier.clickable { pendingDelete = null }.padding(Space.s))
+            }
+        )
     }
 
     if (confirmDelete) {
