@@ -3,6 +3,9 @@ package com.razmera.locator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.cash.paparazzi.DeviceConfig
@@ -19,16 +22,29 @@ import com.razmera.locator.ui.SyncScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
+import androidx.compose.foundation.layout.Column
 import org.junit.Test
 
 /** Renders the real screens off-device so layout and RTL can be checked by eye. */
+@Composable
+private fun PersonRowFixture(person: PersonName) {
+    com.razmera.locator.ui.PersonRow(
+        person = person,
+        query = "",
+        staleDays = 7,
+        label = "",
+        onClick = {},
+        onToggle = {}
+    )
+}
+
 class ScreenshotTest {
     @get:Rule
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5, showSystemUi = false)
 
     private val repo = FakeRepo()
     private val outDir = java.io.File("/downloads/shots").apply { mkdirs() }
-    private val images = java.io.File("/downloads/app-native/app/build/reports/paparazzi/release/images")
+    private val images = java.io.File("/workspace/app-native/app/build/reports/paparazzi/release/images")
 
     /** Snapshot + copy it out with a readable file name. */
     private fun shot(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
@@ -173,6 +189,50 @@ class ScreenshotTest {
                     onClose = noop,
                     preview = true
                 )
+            }
+        }
+    }
+
+    @Test
+    fun addsheet() {
+        shot("addsheet") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers, showBar = false) {
+                com.razmera.locator.ui.AddSheet(repo = repo, count = 13, onClose = {}, preview = true)
+            }
+        }
+    }
+
+    @Test
+    fun delivered() {
+        shot("delivered") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers) {
+                com.razmera.locator.ui.DeliveredScreen(
+                    people = sampleNames().filter { it.done },
+                    labels = mapOf(7 to "الشحن والمرتجعات"),
+                    onBack = {},
+                    onReturn = {}
+                )
+            }
+        }
+    }
+
+    @Test
+    fun swipe() {
+        shot("swipe") {
+            Frame(tab = com.razmera.locator.ui.Tab.Containers) {
+                com.razmera.locator.ui.CardBox {
+                    com.razmera.locator.ui.SwipeRowPreview(offsetDp = 92f, label = "done") {
+                        PersonRowFixture(sampleNames()[0])
+                    }
+                    com.razmera.locator.ui.ThinDivider()
+                    com.razmera.locator.ui.SwipeRowPreview(offsetDp = -92f, label = "undone") {
+                        PersonRowFixture(sampleNames()[1])
+                    }
+                    com.razmera.locator.ui.ThinDivider()
+                    com.razmera.locator.ui.SwipeRowPreview(offsetDp = 0f) {
+                        PersonRowFixture(sampleNames()[2])
+                    }
+                }
             }
         }
     }

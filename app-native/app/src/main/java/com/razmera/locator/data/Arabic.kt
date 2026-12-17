@@ -20,6 +20,14 @@ object Arabic {
         .trim()
         .lowercase()
 
+    /** Counted noun for أسماء: 1 اسم واحد، 2 اسمين، 3-10 أسماء، 11+ اسم. */
+    fun names(n: Int): String = when {
+        n == 1 -> "اسم واحد"
+        n == 2 -> "اسمين"
+        n in 3..10 -> "$n أسماء"
+        else -> "$n اسم"
+    }
+
     fun matches(person: PersonName, foldedNeedle: String): Boolean {
         if (foldedNeedle.isEmpty()) return false
         if (fold(person.name).contains(foldedNeedle)) return true
