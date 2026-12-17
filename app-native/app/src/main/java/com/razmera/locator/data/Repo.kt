@@ -3,6 +3,7 @@ package com.razmera.locator.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
@@ -10,9 +11,16 @@ class Repo(private val context: Context) : LocatorRepo {
     private val db = AppDb.get(context)
     private val sync = SyncClient()
 
-    override fun search(query: String): Flow<List<PersonName>> = db.names().search(query.trim())
+    override fun search(query: String): Flow<List<PersonName>> {
+        val needle = Arabic.fold(query.trim())
+        return db.names().allFlow().map { all ->
+            if (needle.isEmpty()) emptyList()
+            else all.filter { Arabic.matches(it, needle) }
+        }
+    }
     override fun inContainer(number: Int): Flow<List<PersonName>> = db.names().inContainer(number)
     override fun count(): Flow<Int> = db.names().count()
+    override fun allNamesFlow(): Flow<List<PersonName>> = db.names().allFlow()
     override fun settings(): Flow<Settings?> = db.settings().flow()
     override fun log(): Flow<List<LogEntry>> = db.log().recent()
 
@@ -47,8 +55,9 @@ class Repo(private val context: Context) : LocatorRepo {
 
     /** Shipping status for the shipping rack: ready / shipped / returned / delivered. */
     override suspend fun setStatus(person: PersonName, status: String) = withContext(Dispatchers.IO) {
-        db.names().upsert(person.copy(status = status, done = status == "delivered"))
-        db.log().add(LogEntry(action = status.ifEmpty { "status" }, name = person.name, container = person.container))
+        val updated = person.copy(status = status, done = status == "delivered")
+        db.names().upsert(updated)
+        logChange(status.ifEmpty { "status" }, person, updated)
         markDirty()
         saveAll()
     }
@@ -213,6 +222,10 @@ class Repo(private val context: Context) : LocatorRepo {
         db.names().all().count { !it.done && it.addedAt < cutoff }
     }
 
+    override suspend fun rackCounts(): Map<Int, Int> = withContext(Dispatchers.IO) {
+        db.names().all().groupingBy { it.container }.eachCount()
+    }
+
     override suspend fun allNames(): List<PersonName> = withContext(Dispatchers.IO) { db.names().all() }
 
     override suspend fun rename(person: PersonName, name: String) = withContext(Dispatchers.IO) {
@@ -227,7 +240,7 @@ class Repo(private val context: Context) : LocatorRepo {
 
     override suspend fun remove(person: PersonName) = withContext(Dispatchers.IO) {
         db.names().delete(person.id)
-        db.log().add(LogEntry(action = "delete", name = person.name, container = person.container))
+        logChange("delete", person, null)
         markDirty()
         saveAll()
     }
@@ -235,16 +248,18 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun move(person: PersonName, rack: Int) = withContext(Dispatchers.IO) {
         if (rack == person.container) return@withContext
         db.names().delete(person.id)
-        db.names().upsert(person.copy(id = "n:" + person.name + "#" + rack, container = rack))
-        db.log().add(LogEntry(action = "move", name = person.name, container = person.container, target = rack))
+        val moved = person.copy(id = "n:" + person.name + "#" + rack, container = rack)
+        db.names().upsert(moved)
+        logChange("move", person, moved, target = rack)
         markDirty()
         saveAll()
     }
 
     /** استلم / ما استلم, stored locally and pushed on the next sync. */
     override suspend fun setDone(person: PersonName, done: Boolean) = withContext(Dispatchers.IO) {
-        db.names().upsert(person.copy(done = done))
-        db.log().add(LogEntry(action = if (done) "done" else "undone", name = person.name, container = person.container))
+        val updated = person.copy(done = done)
+        db.names().upsert(updated)
+        logChange(if (done) "done" else "undone", person, updated)
         markDirty()
         saveAll()
     }
@@ -268,8 +283,9 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun addName(name: String, container: Int) = withContext(Dispatchers.IO) {
         val clean = name.trim()
         if (clean.isEmpty()) return@withContext
-        db.names().upsert(PersonName(id = "n:" + clean + "#" + container, name = clean, container = container))
-        db.log().add(LogEntry(action = "add", name = clean, container = container))
+        val fresh = PersonName(id = "n:" + clean + "#" + container, name = clean, container = container)
+        db.names().upsert(fresh)
+        logChange("add", null, fresh)
         markDirty()
         saveAll()
     }
@@ -323,6 +339,73 @@ class Repo(private val context: Context) : LocatorRepo {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** Every change keeps a JSON snapshot of the row, so the log can put it back exactly. */
+    private fun snap(person: PersonName?): String = person?.let {
+        org.json.JSONObject()
+            .put("id", it.id)
+            .put("name", it.name)
+            .put("container", it.container)
+            .put("done", it.done)
+            .put("note", it.note ?: "")
+            .put("addedAt", it.addedAt)
+            .put("kind", it.kind)
+            .put("status", it.status)
+            .toString()
+    } ?: ""
+
+    private fun restore(raw: String): PersonName? = runCatching {
+        val o = org.json.JSONObject(raw)
+        PersonName(
+            id = o.getString("id"),
+            name = o.getString("name"),
+            container = o.getInt("container"),
+            done = o.optBoolean("done", false),
+            note = o.optString("note", "").ifEmpty { null },
+            addedAt = o.optLong("addedAt", 0L),
+            kind = o.optString("kind", "normal"),
+            status = o.optString("status", "")
+        )
+    }.getOrNull()
+
+    private suspend fun logChange(
+        action: String,
+        before: PersonName?,
+        after: PersonName?,
+        name: String = "",
+        target: Int? = null
+    ) {
+        db.log().add(
+            LogEntry(
+                action = action,
+                name = name.ifEmpty { after?.name ?: before?.name ?: "" },
+                container = before?.container ?: after?.container,
+                target = target,
+                before = snap(before),
+                after = snap(after)
+            )
+        )
+    }
+
+    /** Put the row back the way it was before [entry]; the undo is itself logged. */
+    override suspend fun undo(entry: LogEntry): Boolean = withContext(Dispatchers.IO) {
+        if (entry.undone) return@withContext false
+        val before = restore(entry.before)
+        val after = restore(entry.after)
+        when {
+            before != null -> {
+                if (after != null && after.id != before.id) db.names().delete(after.id)
+                db.names().upsert(before)
+            }
+            after != null -> db.names().delete(after.id)
+            else -> return@withContext false
+        }
+        db.log().update(entry.copy(undone = true))
+        logChange("undo", after, before)
+        markDirty()
+        saveAll()
+        true
     }
 
     /** Keys an entry by who it is and where it lives, so two devices agree on identity. */

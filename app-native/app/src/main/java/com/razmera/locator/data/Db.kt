@@ -26,7 +26,12 @@ data class LogEntry(
     val container: Int? = null,
     val target: Int? = null,
     val device: String = "",
-    val at: Long = System.currentTimeMillis()
+    val at: Long = System.currentTimeMillis(),
+    /** Snapshot of the row before the move, as JSON; empty when the row did not exist. */
+    val before: String = "",
+    /** Snapshot after the move; empty when the row was removed. */
+    val after: String = "",
+    val undone: Boolean = false
 )
 
 @Entity(tableName = "settings")
@@ -55,6 +60,9 @@ interface NameDao {
     fun inContainer(container: Int): Flow<List<PersonName>>
 
     @Query("SELECT * FROM names ORDER BY container, name COLLATE NOCASE")
+    fun allFlow(): Flow<List<PersonName>>
+
+    @Query("SELECT * FROM names ORDER BY container, name COLLATE NOCASE")
     suspend fun all(): List<PersonName>
 
     @Query("SELECT COUNT(*) FROM names")
@@ -81,6 +89,9 @@ interface LogDao {
     @Insert
     suspend fun add(entry: LogEntry)
 
+    @Update
+    suspend fun update(entry: LogEntry)
+
     @Query("DELETE FROM log")
     suspend fun clear()
 }
@@ -97,7 +108,7 @@ interface SettingsDao {
     suspend fun save(settings: Settings)
 }
 
-@Database(entities = [PersonName::class, LogEntry::class, Settings::class], version = 4, exportSchema = false)
+@Database(entities = [PersonName::class, LogEntry::class, Settings::class], version = 5, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun names(): NameDao
     abstract fun log(): LogDao
@@ -119,6 +130,14 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE log ADD COLUMN before TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE log ADD COLUMN after TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE log ADD COLUMN undone INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE names ADD COLUMN status TEXT NOT NULL DEFAULT ''")
@@ -127,7 +146,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "locator.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration()
                 .build().also { instance = it }
         }

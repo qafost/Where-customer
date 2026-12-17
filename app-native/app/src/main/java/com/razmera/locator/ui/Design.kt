@@ -382,12 +382,21 @@ fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = 
             )
         }
         if (query.isNotEmpty()) {
-            Text(
-                "مسح",
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.tint,
-                modifier = Modifier.clickable { onQuery("") }.padding(vertical = 8.dp)
-            )
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(palette.ink)
+                    .clickable { onQuery("") },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_close),
+                    contentDescription = "امسح البحث",
+                    tint = palette.bg,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

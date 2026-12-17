@@ -47,6 +47,9 @@ class FakeRepo(
     override suspend fun deleteDelivered(rack: Int?): Int = 0
     override suspend fun setStaleDays(days: Int) {}
     override suspend fun countStale(days: Int): Int = 3
+    override fun allNamesFlow(): kotlinx.coroutines.flow.Flow<List<PersonName>> = kotlinx.coroutines.flow.flowOf(sampleNames())
+    override suspend fun undo(entry: LogEntry): Boolean = true
+    override suspend fun rackCounts(): Map<Int, Int> = sampleNames().groupingBy { it.container }.eachCount()
     override suspend fun allNames(): List<PersonName> = all.value
     override suspend fun rename(person: PersonName, name: String) {}
     override suspend fun remove(person: PersonName) {}

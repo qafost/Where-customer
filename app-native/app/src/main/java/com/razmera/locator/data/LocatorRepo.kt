@@ -10,6 +10,7 @@ interface LocatorRepo {
     fun search(query: String): Flow<List<PersonName>>
     fun inContainer(number: Int): Flow<List<PersonName>>
     fun count(): Flow<Int>
+    fun allNamesFlow(): Flow<List<PersonName>>
     fun settings(): Flow<Settings?>
     fun log(): Flow<List<LogEntry>>
     suspend fun ensureSettings(): Settings
@@ -30,6 +31,7 @@ interface LocatorRepo {
     suspend fun setStaleDays(days: Int)
     suspend fun countStale(days: Int): Int
     suspend fun allNames(): List<PersonName>
+    suspend fun rackCounts(): Map<Int, Int>
     suspend fun rename(person: PersonName, name: String)
     suspend fun remove(person: PersonName)
     suspend fun move(person: PersonName, rack: Int)
@@ -41,5 +43,6 @@ interface LocatorRepo {
     suspend fun delete(id: String)
     suspend fun join(code: String): Result<Int>
     suspend fun sync(): Result<SyncReport>
+    suspend fun undo(entry: LogEntry): Boolean
     suspend fun clearLog()
 }
