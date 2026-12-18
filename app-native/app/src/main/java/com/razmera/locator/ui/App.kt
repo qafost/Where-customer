@@ -104,6 +104,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var addRack by remember { mutableStateOf<Int?>(null) }
     var editing by remember { mutableStateOf<PersonName?>(null) }
+    var update by remember { mutableStateOf<com.razmera.locator.data.UpdateInfo?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -111,6 +112,9 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
         repo.ensureSettings()
         repo.restoreFromBackupIfEmpty()
         repo.autoBackupIfStale()
+        // Offline-first: a failed check says nothing at all.
+        com.razmera.locator.data.Updater.clearOldDownloads(context)
+        update = com.razmera.locator.data.Updater.check(context)
     }
 
     // Re-subscribing on every recomposition rebuilt the whole query; one flow per query now.
@@ -169,7 +173,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                         onToggleShipping = { rack -> scope.launch { repo.toggleShipping(rack) } }
                     )
                     Tab.Log -> LogScreen(repo, scope)
-                    Tab.Sync -> SyncScreen(repo, scope, context)
+                    Tab.Sync -> SyncScreen(repo, scope, context, onUpdateAvailable = { update = it })
                     Tab.Import -> ImportScreen(repo, scope, containerCount)
                 }
             }
@@ -203,6 +207,9 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
 
     if (showAdd) {
         AddSheet(repo, containerCount, onClose = { showAdd = false }, fixedRack = addRack)
+    }
+    update?.let { found ->
+        UpdateDialog(found, onDismiss = { update = null })
     }
     editing?.let { person ->
         CustomerSheet(
@@ -1659,7 +1666,12 @@ internal fun DeliveredScreen(
 // ---------------------------------------------------------------- sync
 
 @Composable
-internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineScope, context: Context) {
+internal fun SyncScreen(
+    repo: LocatorRepo,
+    scope: kotlinx.coroutines.CoroutineScope,
+    context: Context,
+    onUpdateAvailable: (com.razmera.locator.data.UpdateInfo) -> Unit = {}
+) {
     val palette = LocalPalette.current
     val settings by repo.settings().collectAsState(initial = null)
     var code by remember { mutableStateOf("") }
@@ -1931,6 +1943,29 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
                         putExtra(android.content.Intent.EXTRA_TEXT, text)
                     }
                     context.startActivity(android.content.Intent.createChooser(send, "تصدير الأسماء"))
+                }
+            }
+        }
+
+        SettingCard("التطبيق") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "النسخة ${com.razmera.locator.data.Updater.currentVersionName(context)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f)
+                )
+                PillButton("تحقق من التحديث") {
+                    scope.launch {
+                        val found = com.razmera.locator.data.Updater.check(context)
+                        if (found != null) {
+                            onUpdateAvailable(found)
+                        } else {
+                            android.widget.Toast.makeText(
+                                context, "التطبيق محدّث", android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
                 }
             }
         }
