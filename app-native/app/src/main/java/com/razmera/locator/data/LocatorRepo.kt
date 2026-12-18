@@ -44,6 +44,16 @@ interface LocatorRepo {
     suspend fun addName(name: String, container: Int)
     suspend fun addMany(text: String, container: Int, area: String = ""): Int
     suspend fun setArea(person: PersonName, area: String) {}
+    /** Saves reviewed drafts (name + rack + area) in one go. */
+    suspend fun addDrafts(drafts: List<Draft>): Int = 0
+    fun closes(): Flow<List<Close>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    /** Today's numbers, read-only. */
+    suspend fun todayClose(): Close? = null
+    /** Stores the snapshot for today; replacing an existing close of the same day. */
+    suspend fun saveClose(close: Close) {}
+    suspend fun closeOf(day: String): Close? = null
+    /** Folds [drop] into [keep]; returns the log entry so the merge can be undone. */
+    suspend fun merge(keep: PersonName, drop: PersonName): LogEntry? = null
     /** Names marked delivered today, from the log. */
     fun doneToday(): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
     /** Writes the whole list as UTF-8 CSV (with BOM) and returns the file. */

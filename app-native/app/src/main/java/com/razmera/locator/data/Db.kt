@@ -55,6 +55,19 @@ data class Settings(
 
 data class RackStat(val container: Int, val total: Int, val doneCount: Int)
 
+/** A read-only snapshot of one day. Saving a close never touches the names. */
+@Entity(tableName = "closes")
+data class Close(
+    @PrimaryKey val day: String,
+    val at: Long = System.currentTimeMillis(),
+    val added: Int = 0,
+    val delivered: Int = 0,
+    val waiting: Int = 0,
+    val busiestRack: Int = 0,
+    val busiestCount: Int = 0,
+    val total: Int = 0
+)
+
 @Dao
 interface NameDao {
     @Query("SELECT * FROM names WHERE name LIKE '%' || :q || '%' OR (note IS NOT NULL AND note LIKE '%' || :q || '%') OR (:q != '' AND CAST(container AS TEXT) = :q) ORDER BY name COLLATE NOCASE")
@@ -119,11 +132,27 @@ interface SettingsDao {
     suspend fun save(settings: Settings)
 }
 
-@Database(entities = [PersonName::class, LogEntry::class, Settings::class], version = 6, exportSchema = false)
+@Dao
+interface CloseDao {
+    @Query("SELECT * FROM closes ORDER BY day DESC LIMIT 30")
+    fun recent(): Flow<List<Close>>
+
+    @Query("SELECT * FROM closes WHERE day = :day")
+    suspend fun one(day: String): Close?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(close: Close)
+
+    @Query("SELECT COUNT(*) FROM names WHERE addedAt >= :since")
+    fun addedSince(since: Long): Flow<Int>
+}
+
+@Database(entities = [PersonName::class, LogEntry::class, Settings::class, Close::class], version = 7, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun names(): NameDao
     abstract fun log(): LogDao
     abstract fun settings(): SettingsDao
+    abstract fun closes(): CloseDao
 
     companion object {
         @Volatile private var instance: AppDb? = null
@@ -156,6 +185,19 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** v7 only adds the closes table; names are untouched. */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `closes` (" +
+                        "`day` TEXT NOT NULL, `at` INTEGER NOT NULL, `added` INTEGER NOT NULL, " +
+                        "`delivered` INTEGER NOT NULL, `waiting` INTEGER NOT NULL, " +
+                        "`busiestRack` INTEGER NOT NULL, `busiestCount` INTEGER NOT NULL, " +
+                        "`total` INTEGER NOT NULL, PRIMARY KEY(`day`))"
+                )
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE names ADD COLUMN status TEXT NOT NULL DEFAULT ''")
@@ -164,7 +206,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "locator.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build().also { instance = it }
         }
     }

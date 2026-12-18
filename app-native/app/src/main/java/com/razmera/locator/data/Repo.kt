@@ -3,6 +3,7 @@ package com.razmera.locator.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
@@ -14,9 +15,13 @@ class Repo(private val context: Context) : LocatorRepo {
 
     override fun search(query: String): Flow<List<PersonName>> {
         val needle = Arabic.fold(query.trim())
+        val first = needle.split(' ').firstOrNull().orEmpty()
         return db.names().allFlow().map { all ->
             if (needle.isEmpty()) emptyList()
-            else all.filter { Arabic.matches(it, needle) }
+            else all
+                .filter { Arabic.matchesAll(it, needle) }
+                // Names that start with the first word come first.
+                .sortedByDescending { Arabic.fold(it.name).startsWith(first) }
         }
     }
     override fun inContainer(number: Int): Flow<List<PersonName>> = db.names().inContainer(number)
@@ -342,6 +347,91 @@ class Repo(private val context: Context) : LocatorRepo {
         save(person.copy(area = clean))
         markDirty()
         saveAll()
+    }
+
+    override fun closes(): Flow<List<Close>> = db.closes().recent()
+
+    private fun startOfToday(): Long = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    override suspend fun todayClose(): Close = withContext(Dispatchers.IO) {
+        val start = startOfToday()
+        val all = db.names().all()
+        val added = all.count { it.addedAt >= start }
+        val delivered = db.log().doneSince(start).first()
+        val stats = all.groupBy { it.container }.mapValues { it.value.size }
+        val busiest = stats.maxByOrNull { it.value }
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date(start))
+        Close(
+            day = day,
+            added = added,
+            delivered = delivered,
+            waiting = all.count { !it.done },
+            busiestRack = busiest?.key ?: 0,
+            busiestCount = busiest?.value ?: 0,
+            total = all.size
+        )
+    }
+
+    override suspend fun saveClose(close: Close) = withContext(Dispatchers.IO) {
+        db.closes().save(close.copy(at = System.currentTimeMillis()))
+    }
+
+    override suspend fun closeOf(day: String): Close? = withContext(Dispatchers.IO) { db.closes().one(day) }
+
+    override suspend fun addDrafts(drafts: List<Draft>): Int = withContext(Dispatchers.IO) {
+        val items = drafts.map { draft ->
+            PersonName(
+                id = "n:" + draft.name.trim() + "#" + draft.rack,
+                name = draft.name.trim(),
+                container = draft.rack,
+                area = draft.area.trim()
+            )
+        }.filter { it.name.length >= 2 }
+        if (items.isEmpty()) return@withContext 0
+        save(items)
+        db.log().add(LogEntry(action = "add", name = "${items.size} أسماء", container = items.first().container))
+        markDirty()
+        saveAll()
+        items.size
+    }
+
+    override suspend fun merge(keep: PersonName, drop: PersonName): LogEntry? = withContext(Dispatchers.IO) {
+        if (keep.id == drop.id) return@withContext null
+        val oldest = minOf(
+            if (keep.addedAt > 0) keep.addedAt else Long.MAX_VALUE,
+            if (drop.addedAt > 0) drop.addedAt else Long.MAX_VALUE
+        ).let { if (it == Long.MAX_VALUE) 0L else it }
+        val notes = listOfNotNull(keep.note, drop.note)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" · ")
+        val merged = keep.copy(
+            addedAt = oldest,
+            note = notes.ifEmpty { null },
+            done = keep.done || drop.done,
+            area = keep.area.ifEmpty { drop.area }
+        )
+        db.names().delete(drop.id)
+        save(merged)
+        // Undo restores the dropped row; the merged row stays as it is.
+        val entry = LogEntry(
+            action = "merge",
+            name = merged.name,
+            container = merged.container,
+            before = snap(drop),
+            after = ""
+        )
+        db.log().add(entry)
+        markDirty()
+        saveAll()
+        entry
     }
 
     override fun doneToday(): Flow<Int> {

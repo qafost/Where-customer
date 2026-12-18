@@ -328,6 +328,105 @@ private fun SharedSheet(hits: List<PersonName>, onPick: (PersonName) -> Unit, on
     }
 }
 
+/** A read-only snapshot of the day; saving it never deletes or changes a single name. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CloseSheet(
+    repo: LocatorRepo,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onClose: () -> Unit
+) {
+    val palette = LocalPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var today by remember { mutableStateOf<com.razmera.locator.data.Close?>(null) }
+    var previous by remember { mutableStateOf<com.razmera.locator.data.Close?>(null) }
+    val history by repo.closes().collectAsState(initial = emptyList())
+
+    LaunchedEffect(Unit) {
+        val now = repo.todayClose()
+        today = now
+        previous = now?.let { repo.closeOf(it.day) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = palette.bg
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.m),
+            verticalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            Text("تقفيل اليوم", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+            val snapshot = today
+            if (snapshot == null) {
+                Text("بيحسب…", style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+            } else {
+                listOf(
+                    "اتضاف النهارده" to "${snapshot.added}",
+                    "اتسلموا النهارده" to "${snapshot.delivered}",
+                    "لسه مستنية" to "${snapshot.waiting}",
+                    "أكتر راك ازدحامًا" to if (snapshot.busiestCount > 0) "راك ${snapshot.busiestRack} — ${snapshot.busiestCount} اسم" else "—",
+                    "إجمالي الأسماء" to "${snapshot.total}"
+                ).forEach { (label, value) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.card)
+                            .padding(horizontal = Space.m, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.ink2, modifier = Modifier.weight(1f))
+                        Text(value, style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                    }
+                }
+                previous?.let { old ->
+                    val time = java.text.SimpleDateFormat("h:mm a", java.util.Locale("ar"))
+                        .format(java.util.Date(old.at))
+                    Text(
+                        "اليوم ده اتقفل الساعة $time — تحديث؟",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NotDoneRed
+                    )
+                }
+                Spacer(Modifier.height(Space.s))
+                PrimaryButton(if (previous == null) "احفظ تقفيل اليوم" else "حدّث التقفيل") {
+                    scope.launch {
+                        repo.saveClose(snapshot)
+                        previous = repo.closeOf(snapshot.day)
+                        android.widget.Toast.makeText(context, "اتحفظ", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            if (history.isNotEmpty()) {
+                Spacer(Modifier.height(Space.m))
+                Text("التقفيلات السابقة", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                history.take(10).forEach { close ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.card)
+                            .padding(horizontal = Space.m, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(close.day, style = MaterialTheme.typography.labelMedium, color = palette.ink, modifier = Modifier.weight(1f))
+                        Text(
+                            "${close.delivered} اتسلموا · ${close.total} إجمالي",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.ink2
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(Space.l))
+        }
+    }
+}
+
 @Composable
 private fun StatCell(value: String, label: String, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
@@ -583,7 +682,7 @@ internal fun SearchScreen(
                                         person.name,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = palette.ink,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -912,6 +1011,7 @@ internal fun ContainersScreen(
                 }
             }
         )
+        var showClose by remember { mutableStateOf(false) }
         val busiest = stats.maxByOrNull { it.total }
         Row(
             Modifier
@@ -927,6 +1027,17 @@ internal fun ContainersScreen(
                 label = if (busiest != null && busiest.total > 0) "${busiest.total} اسم — أكتر راك" else "مفيش بيانات",
                 modifier = Modifier.weight(1f)
             )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.m)
+                .padding(bottom = Space.s)
+        ) {
+            GhostButton("تقفيل اليوم") { showClose = true }
+        }
+        if (showClose) {
+            CloseSheet(repo, scope, onClose = { showClose = false })
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
@@ -1137,6 +1248,8 @@ internal fun ContainerScreen(
     var pendingDelete by remember { mutableStateOf<PersonName?>(null) }
     // The last swipe, so a wrong one can be taken back without hunting in the log.
     var undo by remember { mutableStateOf<Triple<PersonName, Boolean, Boolean>?>(null) }
+    var mergeUndo by remember { mutableStateOf<LogEntry?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(undo) {
         if (undo != null) {
             kotlinx.coroutines.delay(4000)
@@ -1280,6 +1393,38 @@ internal fun ContainerScreen(
                 }
             }
         }
+        mergeUndo?.let { entry ->
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = Space.m, vertical = Space.s)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.ink)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "اتدمجوا في «${entry.name}»",
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "رجّع",
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable {
+                            scope.launch { repo.undo(entry) }
+                            mergeUndo = null
+                        }
+                        .padding(2.dp)
+                )
+            }
+        }
         undo?.let { (person, nowDone, was) ->
             Row(
                 Modifier
@@ -1337,6 +1482,32 @@ internal fun ContainerScreen(
                 Box(Modifier.weight(1f)) {
                     GhostButton("نقل لراك", enabled = chosen.isNotEmpty()) { moveTo = true }
                 }
+                Box(Modifier.weight(1f)) {
+                    GhostButton("دمج", enabled = chosen.size == 2) {
+                        val first = chosen[0]
+                        val second = chosen[1]
+                        val keep = if (first.addedAt in 1 until second.addedAt || second.addedAt == 0L) first else second
+                        val drop = if (keep.id == first.id) second else first
+                        scope.launch {
+                            val entry = repo.merge(keep, drop)
+                            if (entry == null) {
+                                android.widget.Toast.makeText(context, "مش قادر يدمج", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                mergeUndo = entry
+                                selected.clear()
+                                selecting = false
+                            }
+                        }
+                    }
+                }
+            }
+            if (chosen.size > 2) {
+                Text(
+                    "الدمج ب٢ بس — انت مختار ${chosen.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.ink2,
+                    modifier = Modifier.padding(horizontal = Space.m)
+                )
             }
         }
     }
@@ -2294,6 +2465,25 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
     }
     // The rack that names get saved into is the one the sheet was opened for, not a stale copy.
     val targetRack = fixedRack ?: container
+    var drafts by remember { mutableStateOf<List<com.razmera.locator.data.Draft>?>(null) }
+    var similar by remember { mutableStateOf<PersonName?>(null) }
+    var pendingLines by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    fun review(source: String) {
+        val parsed = com.razmera.locator.data.Drafts.parse(source, count, targetRack)
+        if (parsed.isEmpty()) {
+            android.widget.Toast.makeText(context, "مقدرتش أطلع أسماء من الكلام — جرّب تاني", android.widget.Toast.LENGTH_LONG).show()
+        } else {
+            drafts = parsed
+        }
+    }
+
+    val speech = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val words = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!words.isNullOrBlank()) review(words)
+    }
     var counts by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var added by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -2382,6 +2572,18 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                     })
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) {
+                    GhostButton("إضافة بالصوت") {
+                        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+                            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "قول الأسماء والراكات")
+                        }
+                        runCatching { speech.launch(intent) }
+                    }
+                }
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -2414,7 +2616,15 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                     PrimaryButton(if (lines > 0) "أضف $lines اسم" else "أضف", enabled = lines > 0) {
                         val batch = lines
                         prefs.edit().putInt("lastRack", targetRack).apply()
+                        val rows = text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }
                         scope.launch {
+                            val existing = repo.allNames()
+                            val close = if (rows.size == 1) com.razmera.locator.data.Drafts.similar(rows.first(), existing) else null
+                            if (close != null) {
+                                similar = close
+                                pendingLines = rows
+                                return@launch
+                            }
                             repo.addMany(text, targetRack, area)
                             text = ""
                             added += batch
@@ -2428,6 +2638,61 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
             Spacer(Modifier.height(Space.m))
         }
     }
+    drafts?.let { list ->
+        DraftReviewSheet(
+            drafts = list,
+            rackCount = count,
+            onClose = { drafts = null },
+            onSave = { final ->
+                scope.launch {
+                    val saved = repo.addDrafts(final)
+                    drafts = null
+                    added += saved
+                    counts = repo.rackCounts()
+                    android.widget.Toast.makeText(context, "اتضاف $saved", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+    similar?.let { match ->
+        AlertDialog(
+            onDismissRequest = { similar = null },
+            title = { Text("فيه اسم قريب") },
+            text = { Text("«${match.name} — راك ${match.container}». هي هي؟") },
+            confirmButton = {
+                Text(
+                    "هي هي",
+                    color = palette.ink,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable {
+                            similar = null
+                            pendingLines = emptyList()
+                            onClose()
+                        }
+                        .padding(Space.s)
+                )
+            },
+            dismissButton = {
+                Text(
+                    "واحدة تانية",
+                    color = palette.ink2,
+                    modifier = Modifier
+                        .clickable {
+                            val rows = pendingLines
+                            similar = null
+                            pendingLines = emptyList()
+                            scope.launch {
+                                repo.addMany(rows.joinToString("\n"), targetRack, area)
+                                text = ""
+                                counts = repo.rackCounts()
+                            }
+                        }
+                        .padding(Space.s)
+                )
+            }
+        )
+    }
     if (preview) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = palette.bg) { body() }
     } else {
@@ -2436,6 +2701,108 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = palette.bg
         ) { body() }
+    }
+}
+
+/**
+ * Mandatory review before anything read from speech or a photo is saved: every row can be
+ * edited or deleted, and nothing is written until «ضيف الكل».
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DraftReviewSheet(
+    drafts: List<com.razmera.locator.data.Draft>,
+    rackCount: Int,
+    onClose: () -> Unit,
+    onSave: (List<com.razmera.locator.data.Draft>) -> Unit
+) {
+    val palette = LocalPalette.current
+    val rows = remember(drafts) { androidx.compose.runtime.mutableStateListOf<com.razmera.locator.data.Draft>().apply { addAll(drafts) } }
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = palette.bg
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.m)) {
+            Text("راجع قبل الحفظ", style = MaterialTheme.typography.titleLarge, color = palette.ink)
+            Text(
+                "${Arabic.names(rows.size)} — عدّل أو امسح أي حاجة، ومفيش حاجة بتتحفظ لوحدها",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
+            Spacer(Modifier.height(Space.s))
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(rows.size) { index ->
+                    val draft = rows[index]
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.card)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.s)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = draft.name,
+                                onValueChange = { rows[index] = draft.copy(name = it) },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = draft.area,
+                                onValueChange = { rows[index] = draft.copy(area = it) },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.ink2),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                "راك",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.ink2
+                            )
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = draft.rack.toString(),
+                                onValueChange = { value ->
+                                    val number = value.filter { it.isDigit() }.take(3).toIntOrNull()
+                                    if (number != null && number in 1..rackCount) rows[index] = draft.copy(rack = number)
+                                },
+                                textStyle = MaterialTheme.typography.labelLarge.copy(color = palette.ink),
+                                modifier = Modifier.width(34.dp)
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable { rows.removeAt(index) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_trash),
+                                contentDescription = "امسح",
+                                tint = palette.ink2,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(Space.m))
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) {
+                    PrimaryButton("ضيف الكل (${rows.size})", enabled = rows.isNotEmpty()) { onSave(rows.toList()) }
+                }
+                GhostButton("إلغاء", onClick = onClose)
+            }
+            Spacer(Modifier.height(Space.m))
+        }
     }
 }
 
@@ -2497,16 +2864,16 @@ internal fun CustomerSheetContent(
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .heightIn(min = 56.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(palette.card)
-                .padding(horizontal = Space.gutter),
+                .padding(horizontal = Space.gutter, vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically
         ) {
             androidx.compose.foundation.text.BasicTextField(
                 value = name,
                 onValueChange = { name = it },
-                singleLine = true,
+                singleLine = false,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
                 modifier = Modifier.weight(1f)
             )

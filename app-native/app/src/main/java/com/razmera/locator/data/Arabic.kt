@@ -44,6 +44,14 @@ object Arabic {
 
     fun looseCached(text: String): String = loose(foldCached(text))
 
+    /** Every word of the query must be somewhere in the row (name, area, note, rack). */
+    fun matchesAll(person: PersonName, foldedQuery: String): Boolean {
+        if (foldedQuery.isEmpty()) return false
+        val tokens = foldedQuery.split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return false
+        return tokens.all { matches(person, it) }
+    }
+
     fun matches(person: PersonName, foldedNeedle: String): Boolean {
         if (foldedNeedle.isEmpty()) return false
         val looseNeedle = loose(foldedNeedle)

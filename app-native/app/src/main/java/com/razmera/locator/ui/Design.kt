@@ -276,7 +276,8 @@ fun RowItem(
                 title,
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.ink,
-                maxLines = 1,
+                // A long name wraps instead of vanishing behind «…».
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (subtitle != null) {
