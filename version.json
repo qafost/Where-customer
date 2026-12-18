@@ -1,7 +1,7 @@
 {
-  "versionCode": 48,
-  "versionName": "3.18.1",
-  "size": 7311024,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.18.1/app-release.apk",
-  "notes": "مسار التحديث الصح (raw/main)\nرقم الزبونة + واتساب\nأشكال هندسية مولّدة لكل زبونة"
+  "versionCode": 47,
+  "versionName": "3.18",
+  "size": 7294640,
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.18/app-release.apk",
+  "notes": "الاسم بيظهر كامل (سطرين)\nإضافة بالصوت دفعة + شاشة مراجعة\nتنبيه الاسم المتشابه + دمج المكرر\nبحث بأكتر من كلمة + تقفيل اليوم"
 }
