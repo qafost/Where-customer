@@ -127,7 +127,8 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     LocatorShell(
         current = if (openContainer != null) Tab.Containers else tab,
         onSelect = { chosen -> tab = chosen; openContainer = null },
-        onAdd = { addRack = null; showAdd = true },
+        // One add button only: inside a rack it adds to that rack, elsewhere it asks.
+        onAdd = { addRack = openContainer; showAdd = true },
         showBar = !keyboardOpen
     ) {
         LaunchedEffect(tab) {
@@ -184,7 +185,6 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                     staleDays = settings?.staleDays ?: 7,
                     label = rackLabels[rack] ?: "",
                     isShipping = rack == (settings?.shippingRack ?: 0),
-                    onAddHere = { addRack = rack; showAdd = true },
                     onMakeShipping = {
                         scope.launch {
                             repo.setShippingRack(rack)
@@ -924,8 +924,7 @@ internal fun ContainerScreen(
     onBack: () -> Unit,
     onMakeShipping: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
-    onEdit: (PersonName) -> Unit,
-    onAddHere: () -> Unit = {}
+    onEdit: (PersonName) -> Unit
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -965,23 +964,6 @@ internal fun ContainerScreen(
             title = "راك $number",
             subtitle = if (label.isEmpty()) "${Arabic.names(names.size)} · $delivered استلم"
             else "$label · ${Arabic.names(names.size)} · $delivered استلم",
-            trailing = {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.ink)
-                        .clickable { onAddHere() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_plus),
-                        contentDescription = "أضف في الراك ده",
-                        tint = palette.bg,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            },
             leading = {
                 Box(
                     Modifier
@@ -1953,9 +1935,11 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("add", Context.MODE_PRIVATE) }
     var text by remember { mutableStateOf("") }
-    var container by remember {
+    var container by remember(fixedRack) {
         mutableStateOf((fixedRack ?: prefs.getInt("lastRack", 1)).coerceIn(1, count.coerceAtLeast(1)))
     }
+    // The rack that names get saved into is the one the sheet was opened for, not a stale copy.
+    val targetRack = fixedRack ?: container
     var counts by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var added by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -2055,9 +2039,9 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                 Box(Modifier.weight(1f)) {
                     PrimaryButton(if (lines > 0) "أضف $lines اسم" else "أضف", enabled = lines > 0) {
                         val batch = lines
-                        prefs.edit().putInt("lastRack", container).apply()
+                        prefs.edit().putInt("lastRack", targetRack).apply()
                         scope.launch {
-                            repo.addMany(text, container)
+                            repo.addMany(text, targetRack)
                             text = ""
                             added += batch
                             counts = repo.rackCounts()
