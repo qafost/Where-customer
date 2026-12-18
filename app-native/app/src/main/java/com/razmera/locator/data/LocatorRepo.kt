@@ -24,7 +24,7 @@ interface LocatorRepo {
     suspend fun addRack(number: Int): Int
     suspend fun firstFreeRack(): Int
     suspend fun deleteRack(number: Int): Int
-    suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String = "")
+    suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String = "", phone: String = "")
     suspend fun removeMany(people: List<PersonName>)
     suspend fun moveMany(people: List<PersonName>, rack: Int)
     suspend fun deleteDelivered(rack: Int?): Int

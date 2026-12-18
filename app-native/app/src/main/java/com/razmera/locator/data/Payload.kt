@@ -58,6 +58,7 @@ object Payload {
                         .put("note", n.note ?: "")
                         .put("status", n.status)
                         .put("area", n.area)
+                        .put("phone", n.phone)
                 )
             }
             containers.put(bucket)
@@ -106,6 +107,7 @@ object Payload {
                                 ?: 0L,
                             kind = "normal",
                             area = item.optString("area", "").trim(),
+                            phone = item.optString("phone", "").trim(),
                             status = item.optString("status", "").ifEmpty {
                                 if (item.optBoolean("done", false)) "delivered" else ""
                             }

@@ -17,7 +17,9 @@ data class PersonName(
     val kind: String = "normal",
     val status: String = "",
     /** المنطقة، خانة مستقلة عن الاسم. فاضية لو مش معروفة. */
-    val area: String = ""
+    val area: String = "",
+    /** رقم الموبايل بصيغة محلية 01xxxxxxxxx، فاضي لو مش معروف. */
+    val phone: String = ""
 )
 
 @Entity(tableName = "log")
@@ -147,7 +149,7 @@ interface CloseDao {
     fun addedSince(since: Long): Flow<Int>
 }
 
-@Database(entities = [PersonName::class, LogEntry::class, Settings::class, Close::class], version = 7, exportSchema = false)
+@Database(entities = [PersonName::class, LogEntry::class, Settings::class, Close::class], version = 8, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun names(): NameDao
     abstract fun log(): LogDao
@@ -198,6 +200,13 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** v8 adds the phone column; existing rows keep an empty phone. */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE names ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE names ADD COLUMN status TEXT NOT NULL DEFAULT ''")
@@ -206,7 +215,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "locator.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build().also { instance = it }
         }
     }

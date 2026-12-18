@@ -170,7 +170,7 @@ class Repo(private val context: Context) : LocatorRepo {
     }
 
     /** One save for the customer sheet: name, rack and status together. */
-    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String) = withContext(Dispatchers.IO) {
+    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String, phone: String) = withContext(Dispatchers.IO) {
         val clean = name.trim().ifEmpty { person.name }
         db.names().delete(person.id)
         save(
@@ -183,7 +183,8 @@ class Repo(private val context: Context) : LocatorRepo {
                 addedAt = person.addedAt,
                 kind = person.kind,
                 status = person.status,
-                area = area.trim().ifEmpty { person.area }
+                area = area.trim().ifEmpty { person.area },
+                phone = Phones.clean(phone).ifEmpty { person.phone }
             )
         )
         db.log().add(LogEntry(action = "edit", name = clean, container = person.container, target = rack))
@@ -453,10 +454,11 @@ class Repo(private val context: Context) : LocatorRepo {
         val file = java.io.File(dir, "الزبائن-$stamp.csv")
         val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         val text = buildString {
-            append("الاسم,المنطقة,الراك,الملاحظة,تاريخ الإضافة,الحالة\n")
+            append("الاسم,المنطقة,الموبايل,الراك,الملاحظة,تاريخ الإضافة,الحالة\n")
             rows.sortedWith(compareBy({ it.container }, { it.name })).forEach { person ->
                 append(csv(person.name)).append(',')
                 append(csv(person.area)).append(',')
+                append(csv(person.phone)).append(',')
                 append(person.container).append(',')
                 append(csv(person.note ?: "")).append(',')
                 append(if (person.addedAt > 0L) date.format(java.util.Date(person.addedAt)) else "").append(',')

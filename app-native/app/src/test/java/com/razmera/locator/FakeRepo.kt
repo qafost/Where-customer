@@ -51,7 +51,7 @@ class FakeRepo(
     override suspend fun addRack(number: Int): Int = number
     override suspend fun firstFreeRack(): Int = 14
     override suspend fun deleteRack(number: Int): Int = 0
-    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String) {}
+    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String, phone: String) {}
     override suspend fun removeMany(people: List<PersonName>) {}
     override suspend fun moveMany(people: List<PersonName>, rack: Int) {}
     override suspend fun deleteDelivered(rack: Int?): Int = 0

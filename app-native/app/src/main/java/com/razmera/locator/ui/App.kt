@@ -791,14 +791,7 @@ internal fun PersonRow(
                     ) else Text(person.name.take(1), style = MaterialTheme.typography.titleMedium, color = colour)
                 }
             } else {
-                Box(
-                    Modifier
-                        .size(Size.avatar)
-                        .background(colour.copy(alpha = 0.12f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(person.name.take(1), style = MaterialTheme.typography.titleMedium, color = colour)
-                }
+                PersonAvatar(id = person.id, name = person.name, size = Size.avatar)
             }
         },
         title = person.name,
@@ -2836,6 +2829,7 @@ internal fun CustomerSheetContent(
     var rack by remember { mutableStateOf(person.container.coerceAtLeast(1)) }
     var done by remember { mutableStateOf(person.done) }
     var area by remember { mutableStateOf(person.area) }
+    var phone by remember { mutableStateOf(person.phone) }
     val suggested = remember(name, person.note) {
         if (area.isEmpty()) com.razmera.locator.data.Areas.suggest(name, person.note) else null
     }
@@ -2913,6 +2907,46 @@ internal fun CustomerSheetContent(
                 modifier = Modifier.weight(1f)
             )
         }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.card)
+                .padding(horizontal = Space.gutter),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (phone.isEmpty()) {
+                Text("الموبايل (اختياري)", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+            }
+            androidx.compose.foundation.text.BasicTextField(
+                value = phone,
+                onValueChange = { phone = com.razmera.locator.data.Phones.clean(it) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                modifier = Modifier.weight(1f)
+            )
+            if (com.razmera.locator.data.Phones.valid(phone)) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.ink)
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(com.razmera.locator.data.Phones.whatsapp(phone))
+                                    )
+                                )
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text("واتساب", style = MaterialTheme.typography.labelMedium, color = palette.bg)
+                }
+            }
+        }
         if (suggested != null) {
             Row(
                 Modifier
@@ -2977,7 +3011,7 @@ internal fun CustomerSheetContent(
             Box(Modifier.weight(1f)) {
                 PrimaryButton("حفظ") {
                     scope.launch {
-                        repo.updateCustomer(person, name, rack, done, area)
+                        repo.updateCustomer(person, name, rack, done, area, phone)
                         onClose()
                     }
                 }

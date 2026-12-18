@@ -32,8 +32,15 @@ data class UpdateInfo(
 object Updater {
     private const val MANIFEST_URL =
         "https://raw.githubusercontent.com/qafost/Where-customer/main/version.json"
-    private const val APK_PREFIX =
+    /**
+     * The APK is published inside the repo (releases/<tag>/app-release.apk), so the download
+     * link is the raw file. Release-asset links are also accepted in case one exists.
+     */
+    private val ALLOWED_APK_PREFIXES = listOf(
+        "https://github.com/qafost/Where-customer/raw/main/releases/",
+        "https://raw.githubusercontent.com/qafost/Where-customer/main/releases/",
         "https://github.com/qafost/Where-customer/releases/download/"
+    )
 
     fun currentVersionName(context: Context): String = try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "—"
@@ -62,8 +69,8 @@ object Updater {
             val code = json.optInt("versionCode", 0)
             if (code <= currentVersionCode(context)) return@withContext null
             val apk = json.optString("apk")
-            // Only this repo's own releases are trusted.
-            if (!apk.startsWith(APK_PREFIX)) return@withContext null
+            // Only this repo's own files are trusted, whatever the host path looks like.
+            if (ALLOWED_APK_PREFIXES.none { apk.startsWith(it) }) return@withContext null
             UpdateInfo(
                 versionCode = code,
                 versionName = json.optString("versionName", code.toString()),

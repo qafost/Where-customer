@@ -62,6 +62,7 @@ object Arabic {
             val noteFolded = foldCached(it)
             if (noteFolded.contains(foldedNeedle) || loose(noteFolded).contains(looseNeedle)) return true
         }
+        if (person.phone.isNotEmpty() && person.phone.contains(foldedNeedle.replace(" ", ""))) return true
         if (person.area.isNotEmpty()) {
             val areaFolded = foldCached(person.area)
             if (areaFolded.contains(foldedNeedle) || loose(areaFolded).contains(looseNeedle)) return true
