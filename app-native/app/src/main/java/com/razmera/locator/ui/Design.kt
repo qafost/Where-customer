@@ -439,11 +439,18 @@ fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
 @Composable
 fun GhostButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    // Outlined, so it reads as a button even when it sits on a card, and its disabled state is
+    // visibly quieter instead of looking like a label.
     Box(
         Modifier
             .height(52.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(palette.card)
+            .border(
+                1.dp,
+                if (enabled) palette.ink.copy(alpha = 0.22f) else palette.ink.copy(alpha = 0.10f),
+                RoundedCornerShape(16.dp)
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = Space.l),
         contentAlignment = Alignment.Center
@@ -451,7 +458,7 @@ fun GhostButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
         Text(
             text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (enabled) palette.ink else palette.ink2
+            color = if (enabled) palette.ink else palette.ink2.copy(alpha = 0.7f)
         )
     }
 }
