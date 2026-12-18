@@ -61,6 +61,12 @@ class FakeRepo(
     override suspend fun undo(entry: LogEntry): Boolean = true
     override suspend fun previewSync(): Result<SyncPreview> = Result.success(SyncPreview(109, 98, 11, 3, 0, 426, 0L))
     override suspend fun unlinkCode(): Result<Int> = Result.success(109)
+    override fun rackStats(): kotlinx.coroutines.flow.Flow<List<com.razmera.locator.data.RackStat>> =
+        kotlinx.coroutines.flow.flowOf(
+            sampleNames().groupBy { it.container }.map { (rack, rows) ->
+                com.razmera.locator.data.RackStat(rack, rows.size, rows.count { it.done })
+            }
+        )
     override suspend fun rackCounts(): Map<Int, Int> = sampleNames().groupingBy { it.container }.eachCount()
     override suspend fun allNames(): List<PersonName> = all.value
     override suspend fun rename(person: PersonName, name: String) {}

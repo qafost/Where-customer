@@ -32,6 +32,8 @@ interface LocatorRepo {
     suspend fun countStale(days: Int): Int
     suspend fun allNames(): List<PersonName>
     suspend fun rackCounts(): Map<Int, Int>
+    /** One query for every rack's totals instead of one query per rack. */
+    fun rackStats(): Flow<List<RackStat>>
     suspend fun rename(person: PersonName, name: String)
     suspend fun remove(person: PersonName)
     suspend fun move(person: PersonName, rack: Int)

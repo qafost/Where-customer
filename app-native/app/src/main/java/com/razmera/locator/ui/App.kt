@@ -693,6 +693,8 @@ internal fun ContainersScreen(
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
+    val stats by repo.rackStats().collectAsState(initial = emptyList())
+    val statsByRack = remember(stats) { stats.associateBy { it.container } }
     var adding by remember { mutableStateOf(false) }
     var rackNumber by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
@@ -738,11 +740,11 @@ internal fun ContainersScreen(
         ) {
             items(count) { index ->
                 val number = index + 1
-                val names by repo.inContainer(number).collectAsState(initial = emptyList())
+                val stat = statsByRack[number]
                 ContainerTile(
                     number = number,
-                    size = names.size,
-                    doneCount = names.count { it.done },
+                    size = stat?.total ?: 0,
+                    doneCount = stat?.doneCount ?: 0,
                     label = labels[number] ?: "",
                     isShipping = shippingRack == number,
                     onToggleShipping = { onToggleShipping(number) },

@@ -51,10 +51,16 @@ data class Settings(
     val shippingRack: Int = 7
 )
 
+data class RackStat(val container: Int, val total: Int, val doneCount: Int)
+
 @Dao
 interface NameDao {
     @Query("SELECT * FROM names WHERE name LIKE '%' || :q || '%' OR (note IS NOT NULL AND note LIKE '%' || :q || '%') OR (:q != '' AND CAST(container AS TEXT) = :q) ORDER BY name COLLATE NOCASE")
     fun search(q: String): Flow<List<PersonName>>
+
+    @Query("SELECT container, COUNT(*) AS total, SUM(CASE WHEN done THEN 1 ELSE 0 END) AS doneCount FROM names GROUP BY container")
+    fun rackStats(): Flow<List<RackStat>>
+
 
     @Query("SELECT * FROM names WHERE container = :container ORDER BY name COLLATE NOCASE")
     fun inContainer(container: Int): Flow<List<PersonName>>

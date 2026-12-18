@@ -9,6 +9,7 @@ import kotlin.random.Random
 
 class Repo(private val context: Context) : LocatorRepo {
     private val db = AppDb.get(context)
+
     private val sync = SyncClient()
 
     override fun search(query: String): Flow<List<PersonName>> {
@@ -23,6 +24,12 @@ class Repo(private val context: Context) : LocatorRepo {
     override fun allNamesFlow(): Flow<List<PersonName>> = db.names().allFlow()
     override fun settings(): Flow<Settings?> = db.settings().flow()
     override fun log(): Flow<List<LogEntry>> = db.log().recent()
+
+    private suspend fun save(one: PersonName) = db.names().upsert(one)
+
+    private suspend fun save(items: List<PersonName>) = db.names().upsert(items)
+
+    override fun rackStats(): Flow<List<RackStat>> = db.names().rackStats()
 
     override suspend fun ensureSettings(): Settings = withContext(Dispatchers.IO) {
         val existing = db.settings().get()
@@ -56,7 +63,7 @@ class Repo(private val context: Context) : LocatorRepo {
     /** Shipping status for the shipping rack: ready / shipped / returned / delivered. */
     override suspend fun setStatus(person: PersonName, status: String) = withContext(Dispatchers.IO) {
         val updated = person.copy(status = status, done = status == "delivered")
-        db.names().upsert(updated)
+        save(updated)
         logChange(status.ifEmpty { "status" }, person, updated)
         markDirty()
         saveAll()
@@ -99,7 +106,7 @@ class Repo(private val context: Context) : LocatorRepo {
         val raw = Backup.load(context) ?: return@withContext 0
         val parsed = Payload.parse(raw)
         if (parsed.isEmpty()) return@withContext 0
-        db.names().upsert(parsed)
+        save(parsed)
         parsed.size
     }
 
@@ -131,7 +138,7 @@ class Repo(private val context: Context) : LocatorRepo {
         victims.forEach { db.names().delete(it.id) }
         db.names().all().filter { it.container > number }.forEach { person ->
             db.names().delete(person.id)
-            db.names().upsert(person.copy(id = "n:" + person.name + "#" + (person.container - 1), container = person.container - 1))
+            save(person.copy(id = "n:" + person.name + "#" + (person.container - 1), container = person.container - 1))
         }
         val labels = runCatching { org.json.JSONObject(settings.labels) }.getOrNull()
         if (labels != null) {
@@ -161,7 +168,7 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean) = withContext(Dispatchers.IO) {
         val clean = name.trim().ifEmpty { person.name }
         db.names().delete(person.id)
-        db.names().upsert(
+        save(
             PersonName(
                 id = "n:" + clean + "#" + rack,
                 name = clean,
@@ -190,7 +197,7 @@ class Repo(private val context: Context) : LocatorRepo {
         people.forEach { person ->
             if (person.container != rack) {
                 db.names().delete(person.id)
-                db.names().upsert(person.copy(id = "n:" + person.name + "#" + rack, container = rack))
+                save(person.copy(id = "n:" + person.name + "#" + rack, container = rack))
             }
         }
         db.log().add(LogEntry(action = "move", name = "${people.size} أسماء", target = rack))
@@ -232,7 +239,7 @@ class Repo(private val context: Context) : LocatorRepo {
         val clean = name.trim()
         if (clean.isEmpty() || clean == person.name) return@withContext
         db.names().delete(person.id)
-        db.names().upsert(person.copy(id = "n:" + clean + "#" + person.container, name = clean))
+        save(person.copy(id = "n:" + clean + "#" + person.container, name = clean))
         db.log().add(LogEntry(action = "rename", name = clean, container = person.container, target = person.container))
         markDirty()
         saveAll()
@@ -249,7 +256,7 @@ class Repo(private val context: Context) : LocatorRepo {
         if (rack == person.container) return@withContext
         db.names().delete(person.id)
         val moved = person.copy(id = "n:" + person.name + "#" + rack, container = rack)
-        db.names().upsert(moved)
+        save(moved)
         logChange("move", person, moved, target = rack)
         markDirty()
         saveAll()
@@ -258,7 +265,7 @@ class Repo(private val context: Context) : LocatorRepo {
     /** استلم / ما استلم, stored locally and pushed on the next sync. */
     override suspend fun setDone(person: PersonName, done: Boolean) = withContext(Dispatchers.IO) {
         val updated = person.copy(done = done)
-        db.names().upsert(updated)
+        save(updated)
         logChange(if (done) "done" else "undone", person, updated)
         markDirty()
         saveAll()
@@ -269,7 +276,7 @@ class Repo(private val context: Context) : LocatorRepo {
         val raw = Backup.load(context) ?: return@withContext -1
         val parsed = Payload.parse(raw)
         if (parsed.isEmpty()) return@withContext -1
-        db.names().upsert(parsed)
+        save(parsed)
         db.log().add(LogEntry(action = "import", name = "${parsed.size} أسماء", container = null))
         saveAll()
         parsed.size
@@ -284,7 +291,7 @@ class Repo(private val context: Context) : LocatorRepo {
         val clean = name.trim()
         if (clean.isEmpty()) return@withContext
         val fresh = PersonName(id = "n:" + clean + "#" + container, name = clean, container = container)
-        db.names().upsert(fresh)
+        save(fresh)
         logChange("add", null, fresh)
         markDirty()
         saveAll()
@@ -294,7 +301,7 @@ class Repo(private val context: Context) : LocatorRepo {
         val rows = text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }
         val items = rows.map { PersonName(id = "n:" + it + "#" + container, name = it, container = container) }
         if (items.isNotEmpty()) {
-            db.names().upsert(items)
+            save(items)
             db.log().add(LogEntry(action = "add", name = "${items.size} أسماء", container = container))
             markDirty()
             saveAll()
@@ -321,7 +328,7 @@ class Repo(private val context: Context) : LocatorRepo {
             val names = Payload.parse(remote.payload ?: "")
             if (names.isEmpty()) return@withContext Result.failure(IllegalStateException("المستند ده فاضي"))
             db.names().clear()
-            db.names().upsert(names)
+            save(names)
             val settings = ensureSettings()
             val remoteLabels = Payload.parseLabels(remote.payload ?: "")
             db.settings().save(
@@ -396,7 +403,7 @@ class Repo(private val context: Context) : LocatorRepo {
         when {
             before != null -> {
                 if (after != null && after.id != before.id) db.names().delete(after.id)
-                db.names().upsert(before)
+                save(before)
             }
             after != null -> db.names().delete(after.id)
             else -> return@withContext false
@@ -529,7 +536,7 @@ class Repo(private val context: Context) : LocatorRepo {
             if (needsPush) sync.push(settings.storeCode, mergedPayload, nextRev, settings.deviceName)
             if (merged != local) {
                 db.names().clear()
-                db.names().upsert(merged)
+                save(merged)
             }
             saveAll()
             db.settings().save(
