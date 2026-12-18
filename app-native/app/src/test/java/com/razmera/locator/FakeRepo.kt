@@ -74,6 +74,7 @@ class FakeRepo(
     override suspend fun move(person: PersonName, rack: Int) {}
     override suspend fun setDone(person: PersonName, done: Boolean) {}
     override suspend fun restoreNow(): Int = 0
+    override suspend fun autoBackupIfStale(): Boolean = false
     override suspend fun saveAll() {}
     override suspend fun addName(name: String, container: Int) {}
     override suspend fun addMany(text: String, container: Int): Int = 0

@@ -110,6 +110,7 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     LaunchedEffect(Unit) {
         repo.ensureSettings()
         repo.restoreFromBackupIfEmpty()
+        repo.autoBackupIfStale()
     }
 
     // Re-subscribing on every recomposition rebuilt the whole query; one flow per query now.
@@ -938,6 +939,14 @@ internal fun ContainerScreen(
     var editingLabel by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<PersonName?>(null) }
+    // The last swipe, so a wrong one can be taken back without hunting in the log.
+    var undo by remember { mutableStateOf<Triple<PersonName, Boolean, Boolean>?>(null) }
+    LaunchedEffect(undo) {
+        if (undo != null) {
+            kotlinx.coroutines.delay(4000)
+            undo = null
+        }
+    }
     var labelText by remember { mutableStateOf(label) }
 
     val shown = when (filter) {
@@ -1032,6 +1041,7 @@ internal fun ContainerScreen(
             }
         }
 
+        Box(Modifier.fillMaxWidth().weight(1f)) {
         if (shown.isEmpty()) {
             EmptyNote(
                 if (names.isEmpty()) "الراك ده فاضي" else "مفيش حد بالحالة دي",
@@ -1043,8 +1053,16 @@ internal fun ContainerScreen(
                     items(shown, key = { it.id }, contentType = { "person" }) { person ->
                         val isSelected = selected.contains(person.id)
                         SwipeRow(
-                            onSwipeRight = { scope.launch { repo.setDone(person, true) } },
-                            onSwipeLeft = { scope.launch { repo.setDone(person, false) } }
+                            onSwipeRight = {
+                                val was = person.done
+                                scope.launch { repo.setDone(person, true) }
+                                undo = Triple(person, true, was)
+                            },
+                            onSwipeLeft = {
+                                val was = person.done
+                                scope.launch { repo.setDone(person, false) }
+                                undo = Triple(person, false, was)
+                            }
                         ) {
                         PersonRow(
                             person = person,
@@ -1065,6 +1083,39 @@ internal fun ContainerScreen(
                     }
                 }
             }
+        }
+        undo?.let { (person, nowDone, was) ->
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = Space.m, vertical = Space.s)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.ink)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    (if (nowDone) "اتعلّم استلم — " else "اتعلّم ما استلم — ") + person.name,
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "رجّع",
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable {
+                            scope.launch { repo.setDone(person, was) }
+                            undo = null
+                        }
+                        .padding(start = 12.dp)
+                )
+            }
+        }
         }
 
         if (selecting) {
@@ -1618,6 +1669,7 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
     var preview by remember { mutableStateOf<com.razmera.locator.data.SyncPreview?>(null) }
     var confirmCode by remember { mutableStateOf("") }
     var nameCount by remember { mutableStateOf(0) }
+    var step by remember { mutableStateOf(0) }
     val s: Settings? = settings
     val everyName by repo.allNamesFlow().collectAsState(initial = emptyList())
     LaunchedEffect(everyName) { nameCount = everyName.size }
@@ -1625,6 +1677,38 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         LargeHeader(title = "المزامنة", subtitle = "آخر مزامنة · ${timeText(s?.lastSync ?: 0L)}")
 
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.m)
+                .padding(bottom = Space.s)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.card)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf("١ الكود", "٢ المعاينة", "٣ النسخ والتنبيهات").forEachIndexed { index, label ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (step == index) palette.ink else Color.Transparent)
+                        .clickable { step = index }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        fontWeight = if (step == index) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (step == index) palette.bg else palette.ink2,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (step == 0) {
         SettingCard("كود المتجر") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1691,6 +1775,8 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
             }
         }
 
+        }
+        if (step == 1) {
         SettingCard("اللي هيحصل قبل المزامنة") {
             Text(
                 "بنحسب الأول من غير ما نلمس حاجة: كام اسم هيتضاف، كام هيتحدّث، كام هيتشال.",
@@ -1735,6 +1821,8 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
             }
         }
 
+        }
+        if (step == 2) {
         SettingCard("مسح الكود من الجهاز") {
             Text(
                 "ده بيفصل التليفون عن الكود الحالي ويديله كود جديد. الأسماء اللي على الجهاز بتفضل زي ما هي، ونسخة السحابة القديمة مش بتتمسح من هنا.",
@@ -1847,6 +1935,7 @@ internal fun SyncScreen(repo: LocatorRepo, scope: kotlinx.coroutines.CoroutineSc
             }
         }
 
+        }
         Spacer(Modifier.height(Space.l))
     }
 }

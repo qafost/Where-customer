@@ -282,6 +282,25 @@ class Repo(private val context: Context) : LocatorRepo {
         parsed.size
     }
 
+    /**
+     * A dated copy of the data inside the app's own folder, once a day, keeping the newest three.
+     * Cheap insurance: if a future schema change or a bad merge ever loses rows, the last good
+     * copy is still on the phone.
+     */
+    override suspend fun autoBackupIfStale(): Boolean = withContext(Dispatchers.IO) {
+        val dir = java.io.File(context.filesDir, "backups").apply { mkdirs() }
+        val newest = dir.listFiles()?.maxByOrNull { it.lastModified() }
+        val day = 24 * 60 * 60 * 1000L
+        if (newest != null && System.currentTimeMillis() - newest.lastModified() < day) return@withContext false
+        val json = Payload.build(db.names().all(), db.settings().get() ?: ensureSettings())
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date())
+        val file = java.io.File(dir, "names-$stamp.json")
+        file.writeText(json)
+        // keep the newest three copies only
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+        true
+    }
+
     override suspend fun saveAll() = withContext(Dispatchers.IO) {
         val settings = ensureSettings()
         Backup.save(context, Payload.build(db.names().all(), settings))

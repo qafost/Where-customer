@@ -39,6 +39,7 @@ interface LocatorRepo {
     suspend fun move(person: PersonName, rack: Int)
     suspend fun setDone(person: PersonName, done: Boolean)
     suspend fun restoreNow(): Int
+    suspend fun autoBackupIfStale(): Boolean
     suspend fun saveAll()
     suspend fun addName(name: String, container: Int)
     suspend fun addMany(text: String, container: Int): Int
