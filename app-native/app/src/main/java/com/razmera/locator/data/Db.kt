@@ -15,7 +15,9 @@ data class PersonName(
     val note: String? = null,
     val addedAt: Long = System.currentTimeMillis(),
     val kind: String = "normal",
-    val status: String = ""
+    val status: String = "",
+    /** المنطقة، خانة مستقلة عن الاسم. فاضية لو مش معروفة. */
+    val area: String = ""
 )
 
 @Entity(tableName = "log")
@@ -92,6 +94,9 @@ interface LogDao {
     @Query("SELECT * FROM log ORDER BY at DESC LIMIT 200")
     fun recent(): Flow<List<LogEntry>>
 
+    @Query("SELECT COUNT(*) FROM log WHERE action = 'done' AND at >= :since")
+    fun doneSince(since: Long): Flow<Int>
+
     @Insert
     suspend fun add(entry: LogEntry)
 
@@ -114,7 +119,7 @@ interface SettingsDao {
     suspend fun save(settings: Settings)
 }
 
-@Database(entities = [PersonName::class, LogEntry::class, Settings::class], version = 5, exportSchema = false)
+@Database(entities = [PersonName::class, LogEntry::class, Settings::class], version = 6, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun names(): NameDao
     abstract fun log(): LogDao
@@ -144,6 +149,13 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** v6 adds the area column; existing rows stay exactly as they are with an empty area. */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE names ADD COLUMN area TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE names ADD COLUMN status TEXT NOT NULL DEFAULT ''")
@@ -152,7 +164,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "locator.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { instance = it }
         }
     }

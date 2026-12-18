@@ -57,6 +57,7 @@ object Payload {
                         .put("done", n.done)
                         .put("note", n.note ?: "")
                         .put("status", n.status)
+                        .put("area", n.area)
                 )
             }
             containers.put(bucket)
@@ -104,6 +105,7 @@ object Payload {
                                 ?: readTime(item, "addedAt").takeIf { it > 0L }
                                 ?: 0L,
                             kind = "normal",
+                            area = item.optString("area", "").trim(),
                             status = item.optString("status", "").ifEmpty {
                                 if (item.optBoolean("done", false)) "delivered" else ""
                             }

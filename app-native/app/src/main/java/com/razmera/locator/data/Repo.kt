@@ -165,7 +165,7 @@ class Repo(private val context: Context) : LocatorRepo {
     }
 
     /** One save for the customer sheet: name, rack and status together. */
-    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String) = withContext(Dispatchers.IO) {
         val clean = name.trim().ifEmpty { person.name }
         db.names().delete(person.id)
         save(
@@ -176,7 +176,9 @@ class Repo(private val context: Context) : LocatorRepo {
                 done = done,
                 note = person.note,
                 addedAt = person.addedAt,
-                kind = person.kind
+                kind = person.kind,
+                status = person.status,
+                area = area.trim().ifEmpty { person.area }
             )
         )
         db.log().add(LogEntry(action = "edit", name = clean, container = person.container, target = rack))
@@ -316,9 +318,9 @@ class Repo(private val context: Context) : LocatorRepo {
         saveAll()
     }
 
-    override suspend fun addMany(text: String, container: Int): Int = withContext(Dispatchers.IO) {
+    override suspend fun addMany(text: String, container: Int, area: String): Int = withContext(Dispatchers.IO) {
         val rows = text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }
-        val items = rows.map { PersonName(id = "n:" + it + "#" + container, name = it, container = container) }
+        val items = rows.map { PersonName(id = "n:" + it + "#" + container, name = it, container = container, area = area.trim()) }
         if (items.isNotEmpty()) {
             save(items)
             db.log().add(LogEntry(action = "add", name = "${items.size} أسماء", container = container))
@@ -332,6 +334,67 @@ class Repo(private val context: Context) : LocatorRepo {
         db.names().delete(id)
         markDirty()
         saveAll()
+    }
+
+    override suspend fun setArea(person: PersonName, area: String) = withContext(Dispatchers.IO) {
+        val clean = area.trim()
+        if (clean == person.area) return@withContext
+        save(person.copy(area = clean))
+        markDirty()
+        saveAll()
+    }
+
+    override fun doneToday(): Flow<Int> {
+        val start = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return db.log().doneSince(start)
+    }
+
+    /** Excel on Windows needs the BOM, otherwise Arabic arrives as garbage. */
+    override suspend fun exportCsv(): java.io.File? = withContext(Dispatchers.IO) {
+        val rows = db.names().all()
+        if (rows.isEmpty()) return@withContext null
+        val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val file = java.io.File(dir, "الزبائن-$stamp.csv")
+        val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val text = buildString {
+            append("الاسم,المنطقة,الراك,الملاحظة,تاريخ الإضافة,الحالة\n")
+            rows.sortedWith(compareBy({ it.container }, { it.name })).forEach { person ->
+                append(csv(person.name)).append(',')
+                append(csv(person.area)).append(',')
+                append(person.container).append(',')
+                append(csv(person.note ?: "")).append(',')
+                append(if (person.addedAt > 0L) date.format(java.util.Date(person.addedAt)) else "").append(',')
+                append(if (person.done) "اتلم" else "ما استلم").append('\n')
+            }
+        }
+        file.writeText("\uFEFF" + text)
+        file
+    }
+
+    private fun csv(value: String): String {
+        val clean = value.replace("\r", " ").replace("\n", " ")
+        return if (clean.contains(',') || clean.contains('"')) "\"" + clean.replace("\"", "\"\"") + "\"" else clean
+    }
+
+    override suspend fun applySuggestedAreas(): Int = withContext(Dispatchers.IO) {
+        val rows = db.names().all()
+        val updates = rows.mapNotNull { person ->
+            if (person.area.isNotEmpty()) return@mapNotNull null
+            val guess = Areas.suggest(person.name, person.note) ?: return@mapNotNull null
+            person.copy(area = guess)
+        }
+        if (updates.isNotEmpty()) {
+            save(updates)
+            markDirty()
+            saveAll()
+        }
+        updates.size
     }
 
     private suspend fun markDirty() {

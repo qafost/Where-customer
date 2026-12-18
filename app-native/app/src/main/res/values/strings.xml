@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">أين الزبونة؟</string>
+    <string name="widget_title">أين الزبونة؟</string>
+    <string name="widget_hint">دوّر على زبونة</string>
+    <string name="shortcut_search">بحث سريع</string>
+</resources>

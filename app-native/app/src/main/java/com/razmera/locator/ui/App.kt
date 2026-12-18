@@ -97,7 +97,15 @@ internal fun LocatorShell(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
+fun LocatorApp(
+    repo: LocatorRepo,
+    dark: Boolean,
+    onToggleTheme: () -> Unit,
+    sharedText: String? = null,
+    onSharedHandled: () -> Unit = {},
+    autoFocusSearch: Boolean = false,
+    onFocusHandled: () -> Unit = {}
+) {
     var tab by remember { mutableStateOf(Tab.Search) }
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
@@ -115,6 +123,40 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
         // Offline-first: a failed check says nothing at all.
         com.razmera.locator.data.Updater.clearOldDownloads(context)
         update = com.razmera.locator.data.Updater.check(context)
+    }
+
+    var sharedMatches by remember { mutableStateOf<List<PersonName>?>(null) }
+    var focusSearch by remember { mutableStateOf(false) }
+
+    // A message shared from WhatsApp: match the names that really exist, never parse the text.
+    LaunchedEffect(sharedText) {
+        val text = sharedText?.trim().orEmpty()
+        if (text.isEmpty()) return@LaunchedEffect
+        val foldedText = com.razmera.locator.data.Arabic.fold(text)
+        val hits = repo.allNames().filter { person ->
+            val foldedName = com.razmera.locator.data.Arabic.fold(person.name)
+            foldedName.length >= 3 && foldedText.contains(foldedName)
+        }.distinctBy { it.id }
+        when {
+            hits.size == 1 -> {
+                tab = Tab.Containers
+                openContainer = hits.first().container
+            }
+            hits.size > 1 -> sharedMatches = hits
+            else -> {
+                tab = Tab.Search
+                query = text.lineSequence().firstOrNull()?.trim()?.take(60).orEmpty()
+                focusSearch = true
+            }
+        }
+        onSharedHandled()
+    }
+
+    LaunchedEffect(autoFocusSearch) {
+        if (autoFocusSearch) {
+            tab = Tab.Search
+            focusSearch = true
+        }
     }
 
     // Re-subscribing on every recomposition rebuilt the whole query; one flow per query now.
@@ -159,7 +201,12 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
                         onGoSync = { tab = Tab.Sync },
                         onToggleDone = { person -> scope.launch { repo.setDone(person, !person.done) } },
                         dark = dark,
-                        onToggleTheme = onToggleTheme
+                        onToggleTheme = onToggleTheme,
+                        autoFocus = focusSearch,
+                        onFocused = {
+                            focusSearch = false
+                            onFocusHandled()
+                        }
                     )
                     Tab.Containers -> ContainersScreen(
                         count = containerCount,
@@ -208,6 +255,17 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
     if (showAdd) {
         AddSheet(repo, containerCount, onClose = { showAdd = false }, fixedRack = addRack)
     }
+    sharedMatches?.let { hits ->
+        SharedSheet(
+            hits = hits,
+            onPick = { person ->
+                sharedMatches = null
+                tab = Tab.Containers
+                openContainer = person.container
+            },
+            onClose = { sharedMatches = null }
+        )
+    }
     update?.let { found ->
         UpdateDialog(found, onDismiss = { update = null })
     }
@@ -217,6 +275,79 @@ fun LocatorApp(repo: LocatorRepo, dark: Boolean, onToggleTheme: () -> Unit) {
             person = person,
             rackCount = containerCount,
             onClose = { editing = null }
+        )
+    }
+}
+
+/** Shown when a shared message names more than one customer. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SharedSheet(hits: List<PersonName>, onPick: (PersonName) -> Unit, onClose: () -> Unit) {
+    val palette = LocalPalette.current
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = palette.bg
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.m),
+            verticalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            Text(
+                "الرسالة فيها ${Arabic.names(hits.size)} — اختار مين",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.ink
+            )
+            hits.take(12).forEach { person ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.card)
+                        .clickable { onPick(person) }
+                        .padding(Space.m),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        person.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.ink,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (person.container > 0) "راك ${person.container}" else "شحن",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.ink2
+                    )
+                }
+            }
+            Spacer(Modifier.height(Space.l))
+        }
+    }
+}
+
+@Composable
+private fun StatCell(value: String, label: String, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.card)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Text(
+            value,
+            style = MaterialTheme.typography.titleMedium,
+            color = palette.ink,
+            maxLines = 1
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.ink2,
+            maxLines = 2
         )
     }
 }
@@ -308,10 +439,21 @@ internal fun SearchScreen(
     onGoSync: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
     dark: Boolean,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    autoFocus: Boolean = false,
+    onFocused: () -> Unit = {}
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) {
+            searchFocus.requestFocus()
+            keyboard?.show()
+            onFocused()
+        }
+    }
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
     var sort by remember { mutableStateOf(prefs.getString("sort", "az") ?: "az") }
@@ -367,7 +509,12 @@ internal fun SearchScreen(
                 }
             }
         )
-        SearchField(query = query, onQuery = onQuery, onVoice = onQuery)
+        SearchField(
+            query = query,
+            onQuery = onQuery,
+            onVoice = onQuery,
+            focusRequester = searchFocus
+        )
 
         if (query.isBlank()) {
             if (recentList.isNotEmpty()) {
@@ -521,9 +668,11 @@ internal fun PersonRow(
     val known = person.addedAt > 0L
     val days = if (known) ((System.currentTimeMillis() - person.addedAt) / 86_400_000L).toInt() else 0
     val stale = known && staleDays > 0 && days > staleDays && !person.done
+    val context = androidx.compose.ui.platform.LocalContext.current
     val subtitle = buildString {
         append(if (person.container > 0) "راك ${person.container}" else "شحن ومرتجعات")
         if (label.isNotEmpty()) append(" · $label")
+        if (person.area.isNotEmpty()) append(" · ${person.area}")
         append(if (known) " · بقاله $days يوم" else " · تاريخ غير معروف")
     }
     RowItem(
@@ -563,12 +712,35 @@ internal fun PersonRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Space.xs)
                 ) {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable { copyRackLine(context, person) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_copy),
+                            contentDescription = "انسخ الاسم والراك",
+                            tint = palette.ink2,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                     StatusBadge(person.done, onToggle)
                 }
             }
         },
         onClick = onClick
     )
+}
+
+/** «الاسم — راك ٧» exactly as the app shows it, ready to paste in WhatsApp. */
+internal fun copyRackLine(context: android.content.Context, person: PersonName) {
+    val line = if (person.container > 0) "${person.name} — راك ${person.container}" else "${person.name} — شحن ومرتجعات"
+    val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        as android.content.ClipboardManager
+    manager.setPrimaryClip(android.content.ClipData.newPlainText("زبونة", line))
+    android.widget.Toast.makeText(context, "اتنسخ", android.widget.Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -703,6 +875,7 @@ internal fun ContainersScreen(
     val scope = rememberCoroutineScope()
     val stats by repo.rackStats().collectAsState(initial = emptyList())
     val statsByRack = remember(stats) { stats.associateBy { it.container } }
+    val deliveredToday by repo.doneToday().collectAsState(initial = 0)
     var adding by remember { mutableStateOf(false) }
     var rackNumber by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
@@ -739,6 +912,22 @@ internal fun ContainersScreen(
                 }
             }
         )
+        val busiest = stats.maxByOrNull { it.total }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.m)
+                .padding(bottom = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            StatCell(value = "$total", label = "اسم", modifier = Modifier.weight(1f))
+            StatCell(value = "$deliveredToday", label = "اتسلموا النهارده", modifier = Modifier.weight(1f))
+            StatCell(
+                value = if (busiest != null && busiest.total > 0) "راك ${busiest.container}" else "—",
+                label = if (busiest != null && busiest.total > 0) "${busiest.total} اسم — أكتر راك" else "مفيش بيانات",
+                modifier = Modifier.weight(1f)
+            )
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             contentPadding = PaddingValues(start = Space.m, end = Space.m, bottom = 24.dp),
@@ -1933,7 +2122,45 @@ internal fun SyncScreen(
             }
         }
 
+        SettingCard("المنطقة") {
+            Text(
+                "بيملأ خانة المنطقة للزباين اللي اسمها أو ملاحظتها فيها مدينة. تقدر تعدّلها بعد كده.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
+            GhostButton("اقترح مناطق فاضية") {
+                scope.launch {
+                    val filled = repo.applySuggestedAreas()
+                    android.widget.Toast.makeText(
+                        context,
+                        if (filled > 0) "اتملت $filled" else "مفيش اقتراحات جديدة",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
         SettingCard("تصدير") {
+            GhostButton("تصدير Excel (CSV)") {
+                scope.launch {
+                    val file = repo.exportCsv()
+                    if (file == null) {
+                        android.widget.Toast.makeText(context, "مفيش أسماء تتصدّر", android.widget.Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    runCatching {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            context, "${context.packageName}.updates", file
+                        )
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(send, "تصدير الزبائن"))
+                    }
+                }
+            }
             GhostButton("تصدير الأسماء") {
                 scope.launch {
                     val list = repo.allNames().sortedWith(compareBy({ it.container }, { it.name }))
@@ -2061,6 +2288,7 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("add", Context.MODE_PRIVATE) }
     var text by remember { mutableStateOf("") }
+    var area by remember { mutableStateOf("") }
     var container by remember(fixedRack) {
         mutableStateOf((fixedRack ?: prefs.getInt("lastRack", 1)).coerceIn(1, count.coerceAtLeast(1)))
     }
@@ -2154,6 +2382,26 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                     })
                 }
             }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.card)
+                    .padding(horizontal = Space.m),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (area.isEmpty()) {
+                    Text("المنطقة (اختياري)", style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = area,
+                    onValueChange = { area = it.take(40) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.ink),
+                    modifier = Modifier.weight(1f)
+                )
+            }
             if (added > 0) {
                 Text(
                     "اتضاف ${Arabic.names(added)} — الشيت مفتوح، كمّل",
@@ -2167,7 +2415,7 @@ internal fun AddSheet(repo: LocatorRepo, count: Int, onClose: () -> Unit, previe
                         val batch = lines
                         prefs.edit().putInt("lastRack", targetRack).apply()
                         scope.launch {
-                            repo.addMany(text, targetRack)
+                            repo.addMany(text, targetRack, area)
                             text = ""
                             added += batch
                             counts = repo.rackCounts()
@@ -2216,9 +2464,14 @@ internal fun CustomerSheetContent(
     preview: Boolean = false
 ) {
     val palette = LocalPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var name by remember { mutableStateOf(person.name) }
     var rack by remember { mutableStateOf(person.container.coerceAtLeast(1)) }
     var done by remember { mutableStateOf(person.done) }
+    var area by remember { mutableStateOf(person.area) }
+    val suggested = remember(name, person.note) {
+        if (area.isEmpty()) com.razmera.locator.data.Areas.suggest(name, person.note) else null
+    }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -2257,6 +2510,54 @@ internal fun CustomerSheetContent(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
                 modifier = Modifier.weight(1f)
             )
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { copyRackLine(context, person) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_copy),
+                    contentDescription = "انسخ الاسم والراك",
+                    tint = palette.ink2,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.card)
+                .padding(horizontal = Space.gutter),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (area.isEmpty()) {
+                Text("المنطقة (اختياري)", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
+            }
+            androidx.compose.foundation.text.BasicTextField(
+                value = area,
+                onValueChange = { area = it.take(40) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (suggested != null) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.searchBg)
+                    .clickable { area = suggested }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("مقترح: $suggested", style = MaterialTheme.typography.labelMedium, color = palette.ink2)
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -2309,7 +2610,7 @@ internal fun CustomerSheetContent(
             Box(Modifier.weight(1f)) {
                 PrimaryButton("حفظ") {
                     scope.launch {
-                        repo.updateCustomer(person, name, rack, done)
+                        repo.updateCustomer(person, name, rack, done, area)
                         onClose()
                     }
                 }

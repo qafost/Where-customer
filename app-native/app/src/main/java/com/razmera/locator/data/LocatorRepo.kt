@@ -24,7 +24,7 @@ interface LocatorRepo {
     suspend fun addRack(number: Int): Int
     suspend fun firstFreeRack(): Int
     suspend fun deleteRack(number: Int): Int
-    suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean)
+    suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String = "")
     suspend fun removeMany(people: List<PersonName>)
     suspend fun moveMany(people: List<PersonName>, rack: Int)
     suspend fun deleteDelivered(rack: Int?): Int
@@ -42,7 +42,14 @@ interface LocatorRepo {
     suspend fun autoBackupIfStale(): Boolean
     suspend fun saveAll()
     suspend fun addName(name: String, container: Int)
-    suspend fun addMany(text: String, container: Int): Int
+    suspend fun addMany(text: String, container: Int, area: String = ""): Int
+    suspend fun setArea(person: PersonName, area: String) {}
+    /** Names marked delivered today, from the log. */
+    fun doneToday(): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
+    /** Writes the whole list as UTF-8 CSV (with BOM) and returns the file. */
+    suspend fun exportCsv(): java.io.File? = null
+    /** Fills empty areas from the name/note where a place is clearly there. Returns how many. */
+    suspend fun applySuggestedAreas(): Int = 0
     suspend fun delete(id: String)
     suspend fun join(code: String): Result<Int>
     suspend fun previewSync(): Result<SyncPreview>

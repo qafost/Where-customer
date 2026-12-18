@@ -23,6 +23,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -364,7 +365,13 @@ fun SectionLabel(text: String) {
 }
 
 @Composable
-fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = "اسم الزبونة", onVoice: ((String) -> Unit)? = null) {
+fun SearchField(
+    query: String,
+    onQuery: (String) -> Unit,
+    placeholder: String = "اسم الزبونة",
+    onVoice: ((String) -> Unit)? = null,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null
+) {
     val palette = LocalPalette.current
     Row(
         Modifier
@@ -389,7 +396,11 @@ fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = 
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
             cursorBrush = SolidColor(palette.ink),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
+                ),
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {

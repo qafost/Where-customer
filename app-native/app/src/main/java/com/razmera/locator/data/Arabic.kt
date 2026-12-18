@@ -17,6 +17,8 @@ object Arabic {
         .replace('ٱ', 'ا')
         .replace('ى', 'ي')
         .replace('ة', 'ه')
+        // «ال» في أول الكلمة مش بتفرق: «الشيخ زايد» = «شيخ زايد».
+        .replace(Regex("(^|\\s)ال"), "$1")
         .replace(Regex("\\s+"), " ")
         .trim()
         .lowercase()
@@ -51,6 +53,10 @@ object Arabic {
         person.note?.let {
             val noteFolded = foldCached(it)
             if (noteFolded.contains(foldedNeedle) || loose(noteFolded).contains(looseNeedle)) return true
+        }
+        if (person.area.isNotEmpty()) {
+            val areaFolded = foldCached(person.area)
+            if (areaFolded.contains(foldedNeedle) || loose(areaFolded).contains(looseNeedle)) return true
         }
         return person.container.toString() == foldedNeedle
     }

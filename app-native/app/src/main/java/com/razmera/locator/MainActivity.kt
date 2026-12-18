@@ -1,5 +1,6 @@
 package com.razmera.locator
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -21,8 +23,31 @@ import com.razmera.locator.ui.LocatorTheme
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
+    private var sharedText by mutableStateOf<String?>(null)
+    private var focusSearch by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        read(intent)
+    }
+
+    /** A message shared from WhatsApp, or the widget / shortcut asking for the search box. */
+    private fun read(intent: Intent?) {
+        intent ?: return
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!text.isNullOrBlank()) {
+                sharedText = text
+                return
+            }
+        }
+        if (intent.getStringExtra("focus") == "search") focusSearch = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        read(intent)
         val repo = Repo(applicationContext)
         val prefs = getSharedPreferences("ui", MODE_PRIVATE)
 
@@ -42,6 +67,10 @@ class MainActivity : ComponentActivity() {
                     LocatorApp(
                         repo = repo,
                         dark = dark,
+                        sharedText = sharedText,
+                        onSharedHandled = { sharedText = null },
+                        autoFocusSearch = focusSearch,
+                        onFocusHandled = { focusSearch = false },
                         onToggleTheme = {
                             dark = !dark
                             prefs.edit().putString("theme", if (dark) "dark" else "light").apply()

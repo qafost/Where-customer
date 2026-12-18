@@ -1,7 +1,7 @@
 {
-  "versionCode": 45,
-  "versionName": "3.16",
-  "size": 7239500,
-  "apk": "https://github.com/qafost/Where-customer/releases/download/v3.16/app-release.apk",
-  "notes": "تحديث من جوه التطبيق\nشاشة نسخة جديدة + تحميل بالنسبة + تثبيت\nزر «تحقق من التحديث» في المزامنة"
+  "versionCode": 46,
+  "versionName": "3.17",
+  "size": 7261872,
+  "apk": "https://github.com/qafost/Where-customer/releases/download/v3.17/app-release.apk",
+  "notes": "مشاركة من واتساب\nودجت واختصار بحث سريع\nالمنطقة + بحث متسامح + إحصائيات + CSV"
 }

@@ -51,7 +51,7 @@ class FakeRepo(
     override suspend fun addRack(number: Int): Int = number
     override suspend fun firstFreeRack(): Int = 14
     override suspend fun deleteRack(number: Int): Int = 0
-    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean) {}
+    override suspend fun updateCustomer(person: PersonName, name: String, rack: Int, done: Boolean, area: String) {}
     override suspend fun removeMany(people: List<PersonName>) {}
     override suspend fun moveMany(people: List<PersonName>, rack: Int) {}
     override suspend fun deleteDelivered(rack: Int?): Int = 0
@@ -77,7 +77,7 @@ class FakeRepo(
     override suspend fun autoBackupIfStale(): Boolean = false
     override suspend fun saveAll() {}
     override suspend fun addName(name: String, container: Int) {}
-    override suspend fun addMany(text: String, container: Int): Int = 0
+    override suspend fun addMany(text: String, container: Int, area: String): Int = 0
     override suspend fun delete(id: String) {}
     override suspend fun join(code: String): Result<Int> = Result.success(0)
     override suspend fun sync(): Result<SyncReport> = Result.success(SyncReport(sampleNames().size, false, 0, 0))
