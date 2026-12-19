@@ -1,7 +1,7 @@
 {
-  "versionCode": 51,
-  "versionName": "3.21",
-  "size": 7311312,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.21/app-release.apk",
-  "notes": "لوحة فقاعة صغيرة (280dp) تحت/فوق الدايرة\nسحب لتحت يخفيها + رجّعها من الإشعار\nتختفي جوه التطبيق وترجع لما تخرج\nمكان حر محفوظ + مايك + آخر ٣ بحث\nاستلم/ما استلم جوه اللوحة مع رجّع"
+  "versionCode": 52,
+  "versionName": "3.22",
+  "size": 7327696,
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.22/app-release.apk",
+  "notes": "إصلاح اسم الزبونة في لوحة الفقاعة\nفقاعة واحدة بس (singleton)\nسلوك ماسنجر: تلزق في الحافة\nسحب لتحت على ✕ يخفيها"
 }

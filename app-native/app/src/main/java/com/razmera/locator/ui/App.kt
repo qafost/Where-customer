@@ -842,7 +842,7 @@ internal fun PersonRow(
 
 /** «الاسم — راك ٧» exactly as the app shows it, ready to paste in WhatsApp. */
 internal fun copyRackLine(context: android.content.Context, person: PersonName) {
-    val line = if (person.container > 0) "${person.name} — راك ${person.container}" else "${person.name} — شحن ومرتجعات"
+    val line = com.razmera.locator.data.PersonLabel.line(person)
     val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
         as android.content.ClipboardManager
     manager.setPrimaryClip(android.content.ClipData.newPlainText("زبونة", line))
@@ -2045,7 +2045,8 @@ internal fun SyncScreen(
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var hasBackup by remember { mutableStateOf(repo.backupExists()) }
-    var bubbleOn by remember { mutableStateOf(false) }
+    // Read the real state so the switch never claims the bubble is off while it is on screen.
+    var bubbleOn by remember { mutableStateOf(com.razmera.locator.OverlayService.isRunning()) }
     var preview by remember { mutableStateOf<com.razmera.locator.data.SyncPreview?>(null) }
     var confirmCode by remember { mutableStateOf("") }
     var nameCount by remember { mutableStateOf(0) }

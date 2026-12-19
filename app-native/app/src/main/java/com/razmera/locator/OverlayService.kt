@@ -34,6 +34,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.razmera.locator.data.Arabic
+import com.razmera.locator.data.PersonLabel
 import com.razmera.locator.data.PersonName
 import com.razmera.locator.data.Repo
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +83,12 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // A second instance can only ever be a mistake; the first one owns the bubble.
+        if (live != null && live !== this) {
+            stopSelf()
+            return
+        }
+        live = this
         prefs = getSharedPreferences("bubble", Context.MODE_PRIVATE)
         window = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         if (Build.VERSION.SDK_INT >= 33) {
@@ -109,8 +116,20 @@ class OverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (live !== this) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startForeground(NOTIFICATION_ID, notification())
-        if (intent?.action == "show") setBubbleVisible(true) else if (bubble == null) showBubble()
+        when (intent?.action) {
+            "stop" -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            "show" -> setBubbleVisible(true)
+            // Idempotent: an already attached bubble is left exactly where it is.
+            else -> if (bubble?.isAttachedToWindow != true) showBubble()
+        }
         return START_STICKY
     }
 
@@ -149,7 +168,7 @@ class OverlayService : Service() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun showBubble() {
-        if (bubble != null) return
+        if (bubble?.isAttachedToWindow == true) return
         val size = dp(56)
         val view = TextView(this).apply {
             text = "؟"
@@ -184,6 +203,29 @@ class OverlayService : Service() {
         var touchX = 0f
         var touchY = 0f
         var movedFar = false
+        val dismiss = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#C0392B"))
+            }
+            visibility = View.GONE
+        }
+        var dismissAdded = false
+        val dismissParams = WindowManager.LayoutParams(
+            dp(56), dp(56),
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(120)
+        }
         view.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -197,7 +239,6 @@ class OverlayService : Service() {
                         dimmed = false
                     }
                     handler.removeCallbacks(dimmer)
-                    handler.postDelayed(dimmer, 10_000)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -207,19 +248,45 @@ class OverlayService : Service() {
                     layout.x = (startX + dx).coerceIn(0, maxOf(0, width - size))
                     layout.y = (startY + dy).coerceIn(0, maxOf(0, height - size))
                     runCatching { window.updateViewLayout(view, layout) }
+                    // Dragging down offers a target to throw it away.
+                    if (dy > dp(80)) {
+                        if (!dismissAdded) {
+                            dismissAdded = true
+                            dismiss.visibility = View.VISIBLE
+                            runCatching { window.addView(dismiss, dismissParams) }
+                        }
+                    } else if (dismissAdded) {
+                        dismissAdded = false
+                        runCatching { window.removeView(dismiss) }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    val dy = event.rawY - touchY
-                    if (dy > dp(90) && movedFar) {
-                        // Dragged down = put it away; the notification brings it back.
+                    val droppedOnDismiss = dismissAdded &&
+                        event.rawY > height - dp(200) &&
+                        kotlin.math.abs(event.rawX - width / 2f) < dp(90)
+                    if (dismissAdded) {
+                        dismissAdded = false
+                        runCatching { window.removeView(dismiss) }
+                    }
+                    if (droppedOnDismiss) {
                         prefs.edit().putInt("x", layout.x).putInt("y", layout.y).apply()
                         setBubbleVisible(false)
                         closePanel()
                     } else if (!movedFar) {
                         if (panel == null) openPanel(null) else closePanel()
                     } else {
-                        prefs.edit().putInt("x", layout.x).putInt("y", layout.y).apply()
+                        // Snap to the nearest side and keep the vertical position.
+                        val target = if (layout.x + size / 2 < width / 2) 0 else width - size
+                        val animator = android.animation.ValueAnimator.ofInt(layout.x, target).apply {
+                            duration = 180
+                            addUpdateListener { value ->
+                                layout.x = value.animatedValue as Int
+                                runCatching { window.updateViewLayout(view, layout) }
+                            }
+                        }
+                        animator.start()
+                        prefs.edit().putInt("x", target).putInt("y", layout.y).apply()
                     }
                     handler.removeCallbacks(dimmer)
                     handler.postDelayed(dimmer, 10_000)
@@ -234,16 +301,18 @@ class OverlayService : Service() {
     }
 
     private fun setBubbleVisible(visible: Boolean) {
-        val view = bubble ?: run {
-            if (visible) showBubble()
+        if (visible) {
+            if (insideApp) return
+            val view = bubble
+            if (view == null || !view.isAttachedToWindow) {
+                // Detach the old one first so two windows can never exist at once.
+                bubble?.let { old -> runCatching { window.removeView(old) } }
+                bubble = null
+                showBubble()
+            }
             return
         }
-        val layout = params ?: return
-        if (visible) {
-            if (view.parent == null && !insideApp) runCatching { window.addView(view, layout) }
-        } else {
-            if (view.parent != null) runCatching { window.removeView(view) }
-        }
+        bubble?.let { view -> if (view.isAttachedToWindow) runCatching { window.removeView(view) } }
     }
 
     private fun closePanel() {
@@ -303,8 +372,8 @@ class OverlayService : Service() {
         header.addView(mic)
         header.addView(close)
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        container.addView(header)
-        container.addView(results)
+        container.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        container.addView(results, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         var job: Job? = null
         fun render(text: String) {
@@ -329,10 +398,13 @@ class OverlayService : Service() {
                 val hits = all.filter { Arabic.matchesAll(it, needle) }.take(3)
                 results.removeAllViews()
                 if (hits.isEmpty()) {
-                    results.addView(hint("مفيش نتيجة"))
+                    results.addView(hint("مفيش نتيجة"), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 } else {
                     hits.forEach { person ->
-                        results.addView(resultRow(person))
+                        results.addView(
+                            resultRow(person),
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                        )
                     }
                 }
             }
@@ -350,6 +422,7 @@ class OverlayService : Service() {
 
         val screenWidth = resources.displayMetrics.widthPixels
         val panelWidth = minOf(dp(280), screenWidth - dp(24))
+        // The panel always opens toward the middle of the screen, never off the edge.
         val above = layout.y > resources.displayMetrics.heightPixels / 2
         val panelParams = WindowManager.LayoutParams(
             panelWidth,
@@ -360,7 +433,9 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = layout.x.coerceIn(0, maxOf(0, screenWidth - panelWidth))
+            val stickRight = layout.x > screenWidth / 2
+            x = if (stickRight) maxOf(0, screenWidth - panelWidth - dp(8))
+                else minOf(dp(8), maxOf(0, screenWidth - panelWidth))
             y = if (above) maxOf(0, layout.y - dp(220)) else layout.y + dp(66)
         }
         panel = container
@@ -467,16 +542,16 @@ class OverlayService : Service() {
                 )
             }
         }
-        row.addView(name, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        // The row must be MATCH_PARENT, otherwise the weighted name gets zero width and disappears.
+        row.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        name.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         row.addView(yes)
         row.addView(no)
         row.addView(open)
         return row
     }
 
-    private fun label(person: PersonName): String =
-        if (person.container > 0) "${person.name} — راك ${person.container}"
-        else "${person.name} — شحن ومرتجعات"
+    private fun label(person: PersonName): String = PersonLabel.line(person)
 
     private fun copy(person: PersonName) {
         val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -489,6 +564,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        if (live === this) live = null
         handler.removeCallbacks(dimmer)
         runCatching { unregisterReceiver(speechReceiver) }
         closePanel()
@@ -501,6 +577,12 @@ class OverlayService : Service() {
     companion object {
         private const val CHANNEL = "bubble"
         private const val NOTIFICATION_ID = 41
+
+        /** One bubble per process, checked before anything is added to the window. */
+        @Volatile
+        private var live: OverlayService? = null
+
+        fun isRunning(): Boolean = live != null
 
         fun start(context: Context) {
             val intent = Intent(context, OverlayService::class.java)
