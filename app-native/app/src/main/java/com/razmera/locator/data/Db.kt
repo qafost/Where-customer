@@ -24,7 +24,12 @@ data class PersonName(
      * اتنقلت لراك المستلمين. الراك الأصلي بيفضل في [container] عشان «رجّع» ترجّعها
      * لمكانها بالظبط، من غير ما نمسح حاجة.
      */
-    val received: Boolean = false
+    val received: Boolean = false,
+    /**
+     * آخر مرة الصف ده اتغيّر على أي تليفون (millis). المزامنة بتاخد الأحدث لكل صف،
+     * فجهاز قديم مش عارف الحقل ميقدرش يرجّع زبونة لحالتها القديمة.
+     */
+    val updatedAt: Long = 0L
 )
 
 @Entity(tableName = "log")
@@ -161,7 +166,7 @@ interface CloseDao {
     fun addedSince(since: Long): Flow<Int>
 }
 
-@Database(entities = [PersonName::class, LogEntry::class, Settings::class, Close::class], version = 9, exportSchema = false)
+@Database(entities = [PersonName::class, LogEntry::class, Settings::class, Close::class], version = 10, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun names(): NameDao
     abstract fun log(): LogDao
@@ -226,6 +231,13 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** v10 adds the per-row timestamp the sync needs; old rows read as 0 (oldest). */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE names ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE names ADD COLUMN status TEXT NOT NULL DEFAULT ''")
@@ -234,7 +246,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "locator.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build().also { instance = it }
         }
     }

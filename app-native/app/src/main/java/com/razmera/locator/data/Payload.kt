@@ -59,6 +59,8 @@ object Payload {
                         .put("status", n.status)
                         .put("area", n.area)
                         .put("phone", n.phone)
+                        .put("received", n.received)
+                        .put("upd", n.updatedAt)
                 )
             }
             containers.put(bucket)
@@ -110,7 +112,9 @@ object Payload {
                             phone = item.optString("phone", "").trim(),
                             status = item.optString("status", "").ifEmpty {
                                 if (item.optBoolean("done", false)) "delivered" else ""
-                            }
+                            },
+                            received = item.optBoolean("received", false),
+                            updatedAt = readTime(item, "upd")
                         )
                     )
                 }

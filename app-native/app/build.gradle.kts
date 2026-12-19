@@ -26,8 +26,8 @@ android {
         applicationId = "com.razmera.locator"
         minSdk = 24
         targetSdk = 34
-        versionCode = 55
-        versionName = "3.25"
+        versionCode = 56
+        versionName = "3.26"
         buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseProps.getProperty("apiKey", "REPLACE_WITH_FIREBASE_API_KEY")}\"")
         buildConfigField("String", "FIREBASE_PROJECT", "\"${firebaseProps.getProperty("project", "where-customer")}\"")
     }

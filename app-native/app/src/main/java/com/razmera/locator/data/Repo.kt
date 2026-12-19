@@ -70,7 +70,7 @@ class Repo(private val context: Context) : LocatorRepo {
 
     /** Shipping status for the shipping rack: ready / shipped / returned / delivered. */
     override suspend fun setStatus(person: PersonName, status: String) = withContext(Dispatchers.IO) {
-        val updated = person.copy(status = status, done = status == "delivered")
+        val updated = person.copy(status = status, done = status == "delivered").touch()
         save(updated)
         logChange(status.ifEmpty { "status" }, person, updated)
         markDirty()
@@ -188,7 +188,8 @@ class Repo(private val context: Context) : LocatorRepo {
                 status = person.status,
                 area = area.trim().ifEmpty { person.area },
                 phone = Phones.clean(phone).ifEmpty { person.phone },
-                received = person.received
+                received = person.received,
+                updatedAt = System.currentTimeMillis()
             )
         )
         db.log().add(LogEntry(action = "edit", name = clean, container = person.container, target = rack))
@@ -209,7 +210,7 @@ class Repo(private val context: Context) : LocatorRepo {
         people.forEach { person ->
             if (person.container != rack) {
                 db.names().delete(person.id)
-                save(person.copy(id = "n:" + person.name + "#" + rack, container = rack))
+                save(person.copy(id = "n:" + person.name + "#" + rack, container = rack).touch())
             }
         }
         db.log().add(LogEntry(action = "move", name = "${people.size} أسماء", target = rack))
@@ -252,7 +253,7 @@ class Repo(private val context: Context) : LocatorRepo {
         val clean = name.trim()
         if (clean.isEmpty() || clean == person.name) return@withContext
         db.names().delete(person.id)
-        save(person.copy(id = "n:" + clean + "#" + person.container, name = clean))
+        save(person.copy(id = "n:" + clean + "#" + person.container, name = clean).touch())
         db.log().add(LogEntry(action = "rename", name = clean, container = person.container, target = person.container))
         markDirty()
         saveAll()
@@ -268,7 +269,7 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun move(person: PersonName, rack: Int) = withContext(Dispatchers.IO) {
         if (rack == person.container) return@withContext
         db.names().delete(person.id)
-        val moved = person.copy(id = "n:" + person.name + "#" + rack, container = rack)
+        val moved = person.copy(id = "n:" + person.name + "#" + rack, container = rack).touch()
         save(moved)
         logChange("move", person, moved, target = rack)
         markDirty()
@@ -277,7 +278,7 @@ class Repo(private val context: Context) : LocatorRepo {
 
     /** استلم / ما استلم, stored locally and pushed on the next sync. */
     override suspend fun setDone(person: PersonName, done: Boolean) = withContext(Dispatchers.IO) {
-        val updated = person.copy(done = done)
+        val updated = person.copy(done = done).touch()
         save(updated)
         logChange(if (done) "done" else "undone", person, updated)
         markDirty()
@@ -289,7 +290,7 @@ class Repo(private val context: Context) : LocatorRepo {
      * في [PersonName.container] عشان «رجّع» ترجّعها لمكانها بالظبط.
      */
     override suspend fun receive(person: PersonName) = withContext(Dispatchers.IO) {
-        val updated = person.copy(received = true, done = true)
+        val updated = person.copy(received = true, done = true).touch()
         save(updated)
         logChange("done", person, updated)
         markDirty()
@@ -299,7 +300,7 @@ class Repo(private val context: Context) : LocatorRepo {
     /** «رجّع للراك»: بترجع لراكها الأصلي وحالتها «ما استلم». */
     override suspend fun unreceive(people: List<PersonName>) = withContext(Dispatchers.IO) {
         if (people.isEmpty()) return@withContext
-        val back = people.map { it.copy(received = false, done = false) }
+        val back = people.map { it.copy(received = false, done = false).touch() }
         save(back)
         if (back.size == 1) logChange("undone", people.first(), back.first())
         else db.log().add(LogEntry(action = "undone", name = "${back.size} أسماء"))
@@ -345,7 +346,7 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun addName(name: String, container: Int) = withContext(Dispatchers.IO) {
         val clean = name.trim()
         if (clean.isEmpty()) return@withContext
-        val fresh = PersonName(id = "n:" + clean + "#" + container, name = clean, container = container)
+        val fresh = PersonName(id = "n:" + clean + "#" + container, name = clean, container = container, updatedAt = System.currentTimeMillis())
         save(fresh)
         logChange("add", null, fresh)
         markDirty()
@@ -354,7 +355,8 @@ class Repo(private val context: Context) : LocatorRepo {
 
     override suspend fun addMany(text: String, container: Int, area: String): Int = withContext(Dispatchers.IO) {
         val rows = text.split("\n", ",").map { it.trim() }.filter { it.isNotEmpty() }
-        val items = rows.map { PersonName(id = "n:" + it + "#" + container, name = it, container = container, area = area.trim()) }
+        val stamp = System.currentTimeMillis()
+        val items = rows.map { PersonName(id = "n:" + it + "#" + container, name = it, container = container, area = area.trim(), updatedAt = stamp) }
         if (items.isNotEmpty()) {
             save(items)
             db.log().add(LogEntry(action = "add", name = "${items.size} أسماء", container = container))
@@ -372,7 +374,8 @@ class Repo(private val context: Context) : LocatorRepo {
 
     override suspend fun restorePeople(people: List<PersonName>) = withContext(Dispatchers.IO) {
         if (people.isEmpty()) return@withContext
-        save(people)
+        // Undo لازم يكسب في المزامنة، فبيتختم بالوقت الحالي.
+        save(people.map { it.touch() })
         db.log().add(LogEntry(action = "undo", name = "${people.size} أسماء", container = people.first().container))
         markDirty()
         saveAll()
@@ -381,7 +384,7 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun setArea(person: PersonName, area: String) = withContext(Dispatchers.IO) {
         val clean = area.trim()
         if (clean == person.area) return@withContext
-        save(person.copy(area = clean))
+        save(person.copy(area = clean).touch())
         markDirty()
         saveAll()
     }
@@ -427,7 +430,8 @@ class Repo(private val context: Context) : LocatorRepo {
                 id = "n:" + draft.name.trim() + "#" + draft.rack,
                 name = draft.name.trim(),
                 container = draft.rack,
-                area = draft.area.trim()
+                area = draft.area.trim(),
+                updatedAt = System.currentTimeMillis()
             )
         }.filter { it.name.length >= 2 }
         if (items.isEmpty()) return@withContext 0
@@ -615,7 +619,7 @@ class Repo(private val context: Context) : LocatorRepo {
         when {
             before != null -> {
                 if (after != null && after.id != before.id) db.names().delete(after.id)
-                save(before)
+                save(before.touch())
             }
             after != null -> db.names().delete(after.id)
             else -> return@withContext false
@@ -692,31 +696,17 @@ class Repo(private val context: Context) : LocatorRepo {
     }
 
     /** Keys an entry by who it is and where it lives, so two devices agree on identity. */
-    private fun identity(person: PersonName) = person.kind + "|" + person.name.trim() + "|" + person.container
+    private fun identity(person: PersonName) = SyncMerge.identity(person)
+
+    /** كل تعديل محلي بيختم الصف بالوقت، والدمج بياخد الأحدث. */
+    private fun PersonName.touch() = copy(updatedAt = System.currentTimeMillis())
 
     /**
-     * Local wins for what the cloud cannot know (status, "done"), the cloud fills gaps
-     * (a date the device lost), and nothing is ever dropped: the result is a union.
+     * Local wins for what the cloud cannot know, the cloud fills gaps, and nothing is
+     * ever dropped: the result is a union, and for each row the newest edit wins.
      */
-    private fun merge(local: List<PersonName>, remote: List<PersonName>): List<PersonName> {
-        val out = ArrayList<PersonName>(local.size + remote.size)
-        val seen = HashSet<String>(local.size * 2)
-        local.forEach { mine ->
-            val theirs = remote.firstOrNull { identity(it) == identity(mine) }
-            out.add(
-                if (theirs == null) mine
-                else mine.copy(
-                    addedAt = if (mine.addedAt > 0L) mine.addedAt else theirs.addedAt,
-                    status = mine.status.ifEmpty { theirs.status },
-                    done = mine.done || theirs.done,
-                    received = mine.received || theirs.received
-                )
-            )
-            seen.add(identity(mine))
-        }
-        remote.forEach { if (identity(it) !in seen) out.add(it) }
-        return out
-    }
+    private fun merge(local: List<PersonName>, remote: List<PersonName>): List<PersonName> =
+        SyncMerge.merge(local, remote)
 
     override suspend fun sync(): Result<SyncReport> = withContext(Dispatchers.IO) {
         try {

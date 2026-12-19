@@ -1,7 +1,7 @@
 {
-  "versionCode": 55,
-  "versionName": "3.25",
+  "versionCode": 56,
+  "versionName": "3.26",
   "size": 7344084,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.25/app-release.apk",
-  "notes": "السحب يمين على الزبونة = استلم (أخضر)\nراك المستلمين لوحده + «رجّع»\nالمستلمة بتختفي من البحث"
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.26/app-release.apk",
+  "notes": "«استلم» بقى بيتزامن بين التليفونات\nدمج بالأحدث لكل صف (الأقدم ميقدرش يمسح)\nالراك الأصلي محفوظ للـ«رجّع»"
 }
