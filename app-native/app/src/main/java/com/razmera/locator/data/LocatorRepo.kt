@@ -38,6 +38,13 @@ interface LocatorRepo {
     suspend fun remove(person: PersonName)
     suspend fun move(person: PersonName, rack: Int)
     suspend fun setDone(person: PersonName, done: Boolean)
+    /** راك المستلمين: اللي استلموا وخرجوا من راكاتهم. */
+    fun received(): Flow<List<PersonName>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun receivedCount(): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
+    /** «استلم»: بتتحول مستلمة وتتنقل لراك المستلمين. */
+    suspend fun receive(person: PersonName) {}
+    /** «رجّع للراك»: بترجع لراكها الأصلي وما استلمتش. */
+    suspend fun unreceive(people: List<PersonName>) {}
     suspend fun restoreNow(): Int
     suspend fun autoBackupIfStale(): Boolean
     suspend fun saveAll()

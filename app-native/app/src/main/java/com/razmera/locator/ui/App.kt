@@ -111,6 +111,7 @@ fun LocatorApp(
     var tab by remember { mutableStateOf(Tab.Search) }
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
+    var openReceived by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
     var addRack by remember { mutableStateOf<Int?>(null) }
     var editing by remember { mutableStateOf<PersonName?>(null) }
@@ -179,6 +180,7 @@ fun LocatorApp(
     val total by repo.count().collectAsState(initial = 0)
     val allNames by repo.allNamesFlow().collectAsState(initial = emptyList())
     val settings by repo.settings().collectAsState(initial = null)
+    val receivedCount by repo.receivedCount().collectAsState(initial = 0)
     val containerCount = settings?.containerCount ?: 13
     val rackLabels = repo.labels(settings)
     val palette = LocalPalette.current
@@ -186,8 +188,8 @@ fun LocatorApp(
     val keyboardOpen = WindowInsets.ime.getBottom(density) > 0
 
     LocatorShell(
-        current = if (openContainer != null) Tab.Containers else tab,
-        onSelect = { chosen -> tab = chosen; openContainer = null },
+        current = if (openContainer != null || openReceived) Tab.Containers else tab,
+        onSelect = { chosen -> tab = chosen; openContainer = null; openReceived = false },
         // One add button only: inside a rack it adds to that rack, elsewhere it asks.
         onAdd = { addRack = openContainer; showAdd = true },
         showBar = !keyboardOpen
@@ -211,9 +213,10 @@ fun LocatorApp(
                         results = results,
                         total = total,
                         containerCount = containerCount,
-                        onOpen = { openContainer = it },
+                        onOpen = { openContainer = it; openReceived = false },
                         onGoSync = { tab = Tab.Sync },
                         onToggleDone = { person -> scope.launch { repo.setDone(person, !person.done) } },
+                        onReceive = { person -> scope.launch { repo.receive(person) } },
                         dark = dark,
                         onToggleTheme = onToggleTheme,
                         autoFocus = focusSearch,
@@ -227,11 +230,13 @@ fun LocatorApp(
                         repo = repo,
                         total = total,
                         labels = rackLabels,
-                        onOpen = { openContainer = it },
+                        onOpen = { openContainer = it; openReceived = false },
                         onAddRack = { scope.launch { repo.addRack(containerCount + 1) } },
                         onOpenLog = { tab = Tab.Log },
                         shippingRack = settings?.shippingRack ?: 0,
-                        onToggleShipping = { rack -> scope.launch { repo.toggleShipping(rack) } }
+                        onToggleShipping = { rack -> scope.launch { repo.toggleShipping(rack) } },
+                        receivedCount = receivedCount,
+                        onOpenReceived = { openReceived = true }
                     )
                     Tab.Log -> LogScreen(repo, scope)
                     Tab.Sync -> SyncScreen(repo, scope, context, onUpdateAvailable = { update = it })
@@ -239,6 +244,20 @@ fun LocatorApp(
                 }
             }
             val rack = openContainer
+            if (openReceived) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = palette.bg
+                ) {
+                    ReceivedScreen(
+                        repo = repo,
+                        staleDays = settings?.staleDays ?: 7,
+                        labels = rackLabels,
+                        onBack = { openReceived = false },
+                        onEdit = { editing = it }
+                    )
+                }
+            }
             if (rack != null) {
                 androidx.compose.material3.Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -551,6 +570,7 @@ internal fun SearchScreen(
     onOpen: (Int) -> Unit,
     onGoSync: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
+    onReceive: (PersonName) -> Unit = {},
     dark: Boolean,
     onToggleTheme: () -> Unit,
     autoFocus: Boolean = false,
@@ -573,6 +593,14 @@ internal fun SearchScreen(
     var recent by remember { mutableStateOf(prefs.getString("recent", "") ?: "") }
     val recentList = remember(recent) { recent.split("|").filter { it.isNotBlank() }.take(5) }
     var stale by remember { mutableStateOf(0) }
+    // آخر واحدة استلمت، عشان «رجّع» ترجّعها لمكانها بالظبط.
+    var receiveUndo by remember { mutableStateOf<PersonName?>(null) }
+    LaunchedEffect(receiveUndo) {
+        if (receiveUndo != null) {
+            kotlinx.coroutines.delay(5000)
+            receiveUndo = null
+        }
+    }
 
     LaunchedEffect(staleDays, total) {
         stale = if (staleDays > 0) repo.countStale(staleDays) else 0
@@ -737,27 +765,70 @@ internal fun SearchScreen(
                     }
                 }
             }
-            if (sorted.isEmpty()) {
-                EmptyNote("مفيش حد بالبحث ده", "جرّب اسم تاني، أو رقم الراك، أو كلمة من الملاحظة.")
-            } else {
-                CardBox {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                        items(sorted, key = { it.id }) { person ->
-                            SwipeRow(
-                                onSwipeRight = { scope.launch { repo.setDone(person, true) } },
-                                onSwipeLeft = { scope.launch { repo.setDone(person, false) } }
-                            ) {
-                                PersonRow(
-                                    person = person,
-                                    query = query,
-                                    staleDays = staleDays,
-                                    label = labels[person.container] ?: "",
-                                    onClick = { rememberQuery(query); onOpen(person.container) },
-                                    onToggle = { onToggleDone(person) }
-                                )
+            Box(Modifier.fillMaxSize()) {
+                if (sorted.isEmpty()) {
+                    EmptyNote("مفيش حد بالبحث ده", "جرّب اسم تاني، أو رقم الراك، أو كلمة من الملاحظة.")
+                } else {
+                    CardBox {
+                        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                            items(sorted, key = { it.id }) { person ->
+                                SwipeRow(
+                                    onSwipeRight = {
+                                        receiveUndo = person
+                                        onReceive(person)
+                                    },
+                                    onSwipeLeft = { scope.launch { repo.setDone(person, false) } }
+                                ) {
+                                    PersonRow(
+                                        person = person,
+                                        query = query,
+                                        staleDays = staleDays,
+                                        label = labels[person.container] ?: "",
+                                        onClick = { rememberQuery(query); onOpen(person.container) },
+                                        onToggle = {
+                                            if (person.done) onToggleDone(person)
+                                            else {
+                                                receiveUndo = person
+                                                onReceive(person)
+                                            }
+                                        }
+                                    )
+                                }
+                                if (person != sorted.last()) ThinDivider()
                             }
-                            if (person != sorted.last()) ThinDivider()
                         }
+                    }
+                }
+                receiveUndo?.let { person ->
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = Space.m, vertical = Space.s)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.ink)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "استلمت — ${person.name} · اتنقلت لراك المستلمين",
+                            color = palette.bg,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "رجّع",
+                            color = palette.bg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable {
+                                    scope.launch { repo.restorePeople(listOf(person)) }
+                                    receiveUndo = null
+                                }
+                                .padding(start = 12.dp)
+                        )
                     }
                 }
             }
@@ -783,7 +854,13 @@ internal fun PersonRow(
     val stale = known && staleDays > 0 && days > staleDays && !person.done
     val context = androidx.compose.ui.platform.LocalContext.current
     val subtitle = buildString {
-        append(if (person.container > 0) "راك ${person.container}" else "شحن ومرتجعات")
+        append(
+            when {
+                person.received && person.container > 0 -> "من راك ${person.container}"
+                person.container > 0 -> "راك ${person.container}"
+                else -> "شحن ومرتجعات"
+            }
+        )
         if (label.isNotEmpty()) append(" · $label")
         if (person.area.isNotEmpty()) append(" · ${person.area}")
         append(if (known) " · بقاله $days يوم" else " · تاريخ غير معروف")
@@ -853,14 +930,16 @@ internal fun copyRackLine(context: android.content.Context, person: PersonName) 
 private fun paletteOf() = LocalPalette.current
 
 /**
- * A row you can drag: right = استلم, left = ما استلم. The background says what will happen
- * before the finger is lifted, and nothing happens under the threshold.
+ * A row you can drag: right = استلم (أخضر), left = ما استلم (أحمر). اللون بيملا الصف
+ * وانت بتسحب، ومفيش حاجة بتحصل تحت الحد. السحب قصير عن قصد: ٦٤dp بتكفي.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun SwipeRow(
     onSwipeRight: () -> Unit,
     onSwipeLeft: () -> Unit,
+    rightLabel: String = "استلم",
+    leftLabel: String = "ما استلم",
     previewOffset: Float? = null,
     previewLabel: String? = null,
     content: @Composable () -> Unit
@@ -868,8 +947,8 @@ internal fun SwipeRow(
     val scope = rememberCoroutineScope()
     val offset = remember { androidx.compose.runtime.mutableFloatStateOf(previewOffset ?: 0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val limit = with(density) { 150.dp.toPx() }
-    val trigger = with(density) { 92.dp.toPx() }
+    val limit = with(density) { 120.dp.toPx() }
+    val trigger = with(density) { 64.dp.toPx() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val armed = remember { intArrayOf(0) }
     val palette = LocalPalette.current
@@ -894,6 +973,19 @@ internal fun SwipeRow(
             .clip(RoundedCornerShape(Size.cardRadius))
             .background(palette.card)
     ) {
+        // اللون بيمشي مع الصبع في الـdraw بس: مفيش recompose ولا relayout.
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = (offset.floatValue / (trigger * 0.5f)).coerceIn(0f, 1f) }
+                .background(DoneGreen)
+        )
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = (-offset.floatValue / (trigger * 0.5f)).coerceIn(0f, 1f) }
+                .background(NotDoneRed)
+        )
         Row(
             Modifier
                 .align(Alignment.CenterEnd)
@@ -902,8 +994,8 @@ internal fun SwipeRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = DoneGreen, modifier = Modifier.size(18.dp))
-            Text("استلم", style = MaterialTheme.typography.labelLarge, color = DoneGreen)
+            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Text(rightLabel, style = MaterialTheme.typography.labelLarge, color = Color.White)
         }
         Row(
             Modifier
@@ -913,8 +1005,8 @@ internal fun SwipeRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = NotDoneRed, modifier = Modifier.size(18.dp))
-            Text("ما استلم", style = MaterialTheme.typography.labelLarge, color = NotDoneRed)
+            Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Text(leftLabel, style = MaterialTheme.typography.labelLarge, color = Color.White)
         }
         Box(
             Modifier
@@ -976,6 +1068,8 @@ internal fun ContainersScreen(
     labels: Map<Int, String>,
     shippingRack: Int = 0,
     onToggleShipping: (Int) -> Unit = {},
+    receivedCount: Int = 0,
+    onOpenReceived: () -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -1053,6 +1147,11 @@ internal fun ContainersScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            if (receivedCount > 0) {
+                item(key = "received") {
+                    ReceivedTile(count = receivedCount, onClick = onOpenReceived)
+                }
+            }
             items(count) { index ->
                 val number = index + 1
                 val stat = statsByRack[number]
@@ -1229,6 +1328,48 @@ private fun ContainerTile(
     }
 }
 
+/** كارت مميز في شبكة الراكات: مش راك مرقّم، ومش بيتحسب في «لسه مستنية». */
+@Composable
+private fun ReceivedTile(count: Int, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .height(104.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(palette.card)
+            .clickable(onClick = onClick)
+            .padding(Space.s),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_check),
+            contentDescription = null,
+            tint = DoneGreen,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "المستلمين",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.ink2,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(DoneGreen.copy(alpha = 0.12f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(Arabic.names(count), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DoneGreen)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ContainerScreen(
@@ -1258,6 +1399,14 @@ internal fun ContainerScreen(
     var mergeUndo by remember { mutableStateOf<LogEntry?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var resetUndo by remember { mutableStateOf<List<PersonName>?>(null) }
+    // آخر واحدة اتنقلت لراك المستلمين من هنا.
+    var receiveUndo by remember { mutableStateOf<PersonName?>(null) }
+    LaunchedEffect(receiveUndo) {
+        if (receiveUndo != null) {
+            kotlinx.coroutines.delay(5000)
+            receiveUndo = null
+        }
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(undo) {
         if (undo != null) {
@@ -1378,9 +1527,8 @@ internal fun ContainerScreen(
                         val isSelected = selected.contains(person.id)
                         SwipeRow(
                             onSwipeRight = {
-                                val was = person.done
-                                scope.launch { repo.setDone(person, true) }
-                                undo = Triple(person, true, was)
+                                scope.launch { repo.receive(person) }
+                                receiveUndo = person
                             },
                             onSwipeLeft = {
                                 val was = person.done
@@ -1399,7 +1547,13 @@ internal fun ContainerScreen(
                                     if (isSelected) selected.remove(person.id) else selected.add(person.id)
                                 } else onEdit(person)
                             },
-                            onToggle = { onToggleDone(person) },
+                            onToggle = {
+                                if (person.done) onToggleDone(person)
+                                else {
+                                    scope.launch { repo.receive(person) }
+                                    receiveUndo = person
+                                }
+                            },
                             onLongClick = if (selecting) null else { { pendingDelete = person } }
                         )
                         }
@@ -1469,6 +1623,38 @@ internal fun ContainerScreen(
                             mergeUndo = null
                         }
                         .padding(2.dp)
+                )
+            }
+        }
+        receiveUndo?.let { person ->
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = Space.m, vertical = Space.s)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.ink)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "استلمت — ${person.name} · اتنقلت لراك المستلمين",
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "رجّع",
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable {
+                            scope.launch { repo.restorePeople(listOf(person)) }
+                            receiveUndo = null
+                        }
+                        .padding(start = 12.dp)
                 )
             }
         }
@@ -1744,6 +1930,124 @@ private fun stateColour(state: String): Color = when (state) {
     "returned" -> Color(0xFFDC2626)
     "delivered" -> Color(0xFF15A34A)
     else -> Color(0xFF8A8A8E)
+}
+
+/**
+ * راك المستلمين: كل واحدة اتعلّمت «استلم» بتتحفظ هنا، وراكها الأصلي محفوظ معاها
+ * فتقدر ترجّعها لمكانها بضغطة.
+ */
+@Composable
+internal fun ReceivedScreen(
+    repo: LocatorRepo,
+    staleDays: Int,
+    labels: Map<Int, String>,
+    onBack: () -> Unit,
+    onEdit: (PersonName) -> Unit
+) {
+    val palette = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    val names by repo.received().collectAsState(initial = emptyList())
+    var undo by remember { mutableStateOf<List<PersonName>?>(null) }
+    LaunchedEffect(undo) {
+        if (undo != null) {
+            kotlinx.coroutines.delay(5000)
+            undo = null
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        LargeHeader(
+            title = "المستلمين",
+            subtitle = "${Arabic.names(names.size)} · اللي استلمت بتتحفظ هنا",
+            leading = {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(palette.card)
+                        .clickable { onBack() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_chevron),
+                        contentDescription = "رجوع",
+                        tint = palette.ink,
+                        modifier = Modifier.size(18.dp).rotate(180f)
+                    )
+                }
+            }
+        )
+
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (names.isEmpty()) {
+                EmptyNote(
+                    "مفيش حد هنا",
+                    "أي زبونة تسحبها «استلم» في البحث تتنقل هنا، وتقدر ترجّعها في أي وقت."
+                )
+            } else {
+                CardBox {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                        items(names, key = { it.id }, contentType = { "person" }) { person ->
+                            SwipeRow(
+                                onSwipeRight = { onEdit(person) },
+                                onSwipeLeft = {
+                                    scope.launch { repo.unreceive(listOf(person)) }
+                                    undo = listOf(person)
+                                },
+                                rightLabel = "تفاصيل",
+                                leftLabel = "رجّع للراك"
+                            ) {
+                                PersonRow(
+                                    person = person,
+                                    query = "",
+                                    staleDays = staleDays,
+                                    label = labels[person.container] ?: "",
+                                    onClick = { onEdit(person) },
+                                    onToggle = {
+                                        scope.launch { repo.unreceive(listOf(person)) }
+                                        undo = listOf(person)
+                                    }
+                                )
+                            }
+                            if (person != names.last()) ThinDivider()
+                        }
+                    }
+                }
+            }
+            undo?.let { people ->
+                Row(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = Space.m, vertical = Space.s)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.ink)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "رجعت لراك ${people.first().container} — ${people.first().name}",
+                        color = palette.bg,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "رجّع",
+                        color = palette.bg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable {
+                                scope.launch { repo.restorePeople(people) }
+                                undo = null
+                            }
+                            .padding(start = 12.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -2120,6 +2424,7 @@ internal fun SyncScreen(
 ) {
     val palette = LocalPalette.current
     val settings by repo.settings().collectAsState(initial = null)
+    val receivedCount by repo.receivedCount().collectAsState(initial = 0)
     var code by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }

@@ -19,7 +19,12 @@ data class PersonName(
     /** المنطقة، خانة مستقلة عن الاسم. فاضية لو مش معروفة. */
     val area: String = "",
     /** رقم الموبايل بصيغة محلية 01xxxxxxxxx، فاضي لو مش معروف. */
-    val phone: String = ""
+    val phone: String = "",
+    /**
+     * اتنقلت لراك المستلمين. الراك الأصلي بيفضل في [container] عشان «رجّع» ترجّعها
+     * لمكانها بالظبط، من غير ما نمسح حاجة.
+     */
+    val received: Boolean = false
 )
 
 @Entity(tableName = "log")
@@ -72,14 +77,21 @@ data class Close(
 
 @Dao
 interface NameDao {
-    @Query("SELECT * FROM names WHERE name LIKE '%' || :q || '%' OR (note IS NOT NULL AND note LIKE '%' || :q || '%') OR (:q != '' AND CAST(container AS TEXT) = :q) ORDER BY name COLLATE NOCASE")
+    @Query("SELECT * FROM names WHERE received = 0 AND (name LIKE '%' || :q || '%' OR (note IS NOT NULL AND note LIKE '%' || :q || '%') OR (:q != '' AND CAST(container AS TEXT) = :q)) ORDER BY name COLLATE NOCASE")
     fun search(q: String): Flow<List<PersonName>>
 
-    @Query("SELECT container, COUNT(*) AS total, SUM(CASE WHEN done THEN 1 ELSE 0 END) AS doneCount FROM names GROUP BY container")
+    @Query("SELECT container, COUNT(*) AS total, SUM(CASE WHEN done THEN 1 ELSE 0 END) AS doneCount FROM names WHERE received = 0 GROUP BY container")
     fun rackStats(): Flow<List<RackStat>>
 
+    /** راك المستلمين: الناس اللي استلمت وخرجت من راكاتها. */
+    @Query("SELECT * FROM names WHERE received = 1 ORDER BY addedAt DESC")
+    fun receivedFlow(): Flow<List<PersonName>>
 
-    @Query("SELECT * FROM names WHERE container = :container ORDER BY name COLLATE NOCASE")
+    @Query("SELECT COUNT(*) FROM names WHERE received = 1")
+    fun receivedCount(): Flow<Int>
+
+
+    @Query("SELECT * FROM names WHERE container = :container AND received = 0 ORDER BY name COLLATE NOCASE")
     fun inContainer(container: Int): Flow<List<PersonName>>
 
     @Query("SELECT * FROM names ORDER BY container, name COLLATE NOCASE")
@@ -149,7 +161,7 @@ interface CloseDao {
     fun addedSince(since: Long): Flow<Int>
 }
 
-@Database(entities = [PersonName::class, LogEntry::class, Settings::class, Close::class], version = 8, exportSchema = false)
+@Database(entities = [PersonName::class, LogEntry::class, Settings::class, Close::class], version = 9, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun names(): NameDao
     abstract fun log(): LogDao
@@ -207,6 +219,13 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** v9 adds the received flag; every existing row stays where it is with received = 0. */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE names ADD COLUMN received INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE names ADD COLUMN status TEXT NOT NULL DEFAULT ''")
@@ -215,7 +234,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "locator.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build().also { instance = it }
         }
     }

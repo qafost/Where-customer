@@ -59,6 +59,8 @@ class OverlayService : Service() {
     private var panel: View? = null
     private var panelRoot: LinearLayout? = null
     private var undoBar: View? = null
+    /** إعادة رسم نتايج اللوحة بعد ما زبونة تتنقل لراك المستلمين. */
+    private var refreshResults: (() -> Unit)? = null
     private var params: WindowManager.LayoutParams? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val repo by lazy { Repo(applicationContext) }
@@ -413,7 +415,8 @@ class OverlayService : Service() {
             job = scope.launch {
                 val all = repo.allNames()
                 val needle = Arabic.fold(text.trim())
-                val hits = all.filter { Arabic.matchesAll(it, needle) }.take(3)
+                // اللي استلمت خرجت من الراكات، فمش بتظهر في بحث اللوحة.
+                val hits = all.filter { !it.received && Arabic.matchesAll(it, needle) }.take(3)
                 results.removeAllViews()
                 if (hits.isEmpty()) {
                     results.addView(empty("مفيش نتايج", ink2))
@@ -431,6 +434,7 @@ class OverlayService : Service() {
             input.setText(initial)
             input.setSelection(initial.length)
         }
+        refreshResults = { render(input.text.toString()) }
         render(initial.orEmpty())
 
         val screenWidth = resources.displayMetrics.widthPixels
@@ -550,8 +554,10 @@ class OverlayService : Service() {
 
     private fun toggle(person: PersonName, done: Boolean) {
         scope.launch {
-            repo.setDone(person, done)
+            // ✓ = استلم: بتتنقل لراك المستلمين وتختفي من النتايج. ✗ = ما استلم.
+            if (done) repo.receive(person) else repo.setDone(person, false)
             showUndo(person, !done)
+            refreshResults?.invoke()
         }
     }
 
@@ -564,7 +570,7 @@ class OverlayService : Service() {
             setPadding(0, dp(6), 0, 0)
         }
         val text = TextView(this).apply {
-            this.text = if (previous) "اتغيّرت لـ«ما استلم»" else "اتغيّرت لـ«استلم»"
+            this.text = if (previous) "اتغيّرت لـ«ما استلم»" else "استلمت — اتنقلت لراك المستلمين"
             textSize = 12f
             setTextColor(Color.parseColor("#8A8A8E"))
         }
@@ -575,9 +581,11 @@ class OverlayService : Service() {
             setTextColor(Color.parseColor("#111114"))
             setPadding(dp(8), 0, 0, 0)
             setOnClickListener {
-                scope.launch { repo.setDone(person, previous) }
+                // Snapshot restore: بترجع لمكانها بالظبط زي ما كانت قبل الحركة.
+                scope.launch { repo.restorePeople(listOf(person)) }
                 runCatching { root.removeView(bar) }
                 undoBar = null
+                refreshResults?.invoke()
             }
         }
         bar.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))

@@ -1,7 +1,7 @@
 {
-  "versionCode": 54,
-  "versionName": "3.24",
-  "size": 7327696,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.24/app-release.apk",
-  "notes": "فقاعة ولوحة من الأول (تصميم التطبيق)\nفقاعة واحدة عبر OverlayController\nتصفير الراك مع تأكيد و«رجّع»"
+  "versionCode": 55,
+  "versionName": "3.25",
+  "size": 7344084,
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.25/app-release.apk",
+  "notes": "السحب يمين على الزبونة = استلم (أخضر)\nراك المستلمين لوحده + «رجّع»\nالمستلمة بتختفي من البحث"
 }

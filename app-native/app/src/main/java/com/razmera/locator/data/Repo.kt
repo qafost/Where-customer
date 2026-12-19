@@ -19,12 +19,15 @@ class Repo(private val context: Context) : LocatorRepo {
         return db.names().allFlow().map { all ->
             if (needle.isEmpty()) emptyList()
             else all
-                .filter { Arabic.matchesAll(it, needle) }
+                // اللي استلموا خرجوا من الراكات، فمش بيظهروا في البحث.
+                .filter { !it.received && Arabic.matchesAll(it, needle) }
                 // Names that start with the first word come first.
                 .sortedByDescending { Arabic.fold(it.name).startsWith(first) }
         }
     }
     override fun inContainer(number: Int): Flow<List<PersonName>> = db.names().inContainer(number)
+    override fun received(): Flow<List<PersonName>> = db.names().receivedFlow()
+    override fun receivedCount(): Flow<Int> = db.names().receivedCount()
     override fun count(): Flow<Int> = db.names().count()
     override fun allNamesFlow(): Flow<List<PersonName>> = db.names().allFlow()
     override fun settings(): Flow<Settings?> = db.settings().flow()
@@ -184,7 +187,8 @@ class Repo(private val context: Context) : LocatorRepo {
                 kind = person.kind,
                 status = person.status,
                 area = area.trim().ifEmpty { person.area },
-                phone = Phones.clean(phone).ifEmpty { person.phone }
+                phone = Phones.clean(phone).ifEmpty { person.phone },
+                received = person.received
             )
         )
         db.log().add(LogEntry(action = "edit", name = clean, container = person.container, target = rack))
@@ -215,7 +219,8 @@ class Repo(private val context: Context) : LocatorRepo {
 
     /** "حذف كل اللي اتسلم": inside one rack, or everywhere when rack is null. */
     override suspend fun deleteDelivered(rack: Int?): Int = withContext(Dispatchers.IO) {
-        val victims = db.names().all().filter { it.done && (rack == null || it.container == rack) }
+        val victims = db.names().all()
+            .filter { it.done && !it.received && (rack == null || it.container == rack) }
         victims.forEach { db.names().delete(it.id) }
         if (victims.isNotEmpty()) {
             db.log().add(LogEntry(action = "delete", name = "${victims.size} اتسلموا", container = rack))
@@ -234,7 +239,7 @@ class Repo(private val context: Context) : LocatorRepo {
     override suspend fun countStale(days: Int): Int = withContext(Dispatchers.IO) {
         if (days <= 0) return@withContext 0
         val cutoff = System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L
-        db.names().all().count { !it.done && it.addedAt < cutoff }
+        db.names().all().count { !it.done && !it.received && it.addedAt < cutoff }
     }
 
     override suspend fun rackCounts(): Map<Int, Int> = withContext(Dispatchers.IO) {
@@ -275,6 +280,29 @@ class Repo(private val context: Context) : LocatorRepo {
         val updated = person.copy(done = done)
         save(updated)
         logChange(if (done) "done" else "undone", person, updated)
+        markDirty()
+        saveAll()
+    }
+
+    /**
+     * «استلم» = بتنزل من راكها وتتحفظ في راك المستلمين. الراك الأصلي بيفضل مخزّن
+     * في [PersonName.container] عشان «رجّع» ترجّعها لمكانها بالظبط.
+     */
+    override suspend fun receive(person: PersonName) = withContext(Dispatchers.IO) {
+        val updated = person.copy(received = true, done = true)
+        save(updated)
+        logChange("done", person, updated)
+        markDirty()
+        saveAll()
+    }
+
+    /** «رجّع للراك»: بترجع لراكها الأصلي وحالتها «ما استلم». */
+    override suspend fun unreceive(people: List<PersonName>) = withContext(Dispatchers.IO) {
+        if (people.isEmpty()) return@withContext
+        val back = people.map { it.copy(received = false, done = false) }
+        save(back)
+        if (back.size == 1) logChange("undone", people.first(), back.first())
+        else db.log().add(LogEntry(action = "undone", name = "${back.size} أسماء"))
         markDirty()
         saveAll()
     }
@@ -380,7 +408,7 @@ class Repo(private val context: Context) : LocatorRepo {
             day = day,
             added = added,
             delivered = delivered,
-            waiting = all.count { !it.done },
+            waiting = all.count { !it.done && !it.received },
             busiestRack = busiest?.key ?: 0,
             busiestCount = busiest?.value ?: 0,
             total = all.size
@@ -541,6 +569,7 @@ class Repo(private val context: Context) : LocatorRepo {
             .put("addedAt", it.addedAt)
             .put("kind", it.kind)
             .put("status", it.status)
+            .put("received", it.received)
             .toString()
     } ?: ""
 
@@ -554,7 +583,8 @@ class Repo(private val context: Context) : LocatorRepo {
             note = o.optString("note", "").ifEmpty { null },
             addedAt = o.optLong("addedAt", 0L),
             kind = o.optString("kind", "normal"),
-            status = o.optString("status", "")
+            status = o.optString("status", ""),
+            received = o.optBoolean("received", false)
         )
     }.getOrNull()
 
@@ -678,7 +708,8 @@ class Repo(private val context: Context) : LocatorRepo {
                 else mine.copy(
                     addedAt = if (mine.addedAt > 0L) mine.addedAt else theirs.addedAt,
                     status = mine.status.ifEmpty { theirs.status },
-                    done = mine.done || theirs.done
+                    done = mine.done || theirs.done,
+                    received = mine.received || theirs.received
                 )
             )
             seen.add(identity(mine))
