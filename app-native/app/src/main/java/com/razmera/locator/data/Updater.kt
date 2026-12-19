@@ -100,18 +100,20 @@ object Updater {
 
     private fun fileName(versionCode: Int) = "update-$versionCode.apk"
 
-    /** Percent downloaded and whether it finished. */
-    fun progress(context: Context, downloadId: Long): Pair<Int, Boolean> {
+    /** Percent downloaded, whether it finished, and whether it failed. */
+    fun progress(context: Context, downloadId: Long): Triple<Int, Boolean, Boolean> {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val cursor = manager.query(DownloadManager.Query().setFilterById(downloadId)) ?: return 0 to false
+        val cursor = manager.query(DownloadManager.Query().setFilterById(downloadId))
+            ?: return Triple(0, false, false)
         cursor.use {
-            if (!it.moveToFirst()) return 0 to false
-            val done = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) ==
-                DownloadManager.STATUS_SUCCESSFUL
+            if (!it.moveToFirst()) return Triple(0, false, false)
+            val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            val failed = status == DownloadManager.STATUS_FAILED
+            val done = status == DownloadManager.STATUS_SUCCESSFUL
             val soFar = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
             val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
             val percent = if (total > 0) ((soFar * 100) / total).toInt() else 0
-            return percent.coerceIn(0, 100) to done
+            return Triple(percent.coerceIn(0, 100), done, failed)
         }
     }
 
@@ -120,6 +122,17 @@ object Updater {
             (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(downloadId)
         } catch (t: Throwable) {
             // nothing to cancel
+        }
+    }
+
+    /** The fallback when the in-app download cannot finish. */
+    fun openInBrowser(context: Context, url: String) {
+        try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (t: Throwable) {
+            // nothing else to try
         }
     }
 

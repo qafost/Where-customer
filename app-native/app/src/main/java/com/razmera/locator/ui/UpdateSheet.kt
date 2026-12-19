@@ -59,8 +59,14 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
     LaunchedEffect(downloadId) {
         val id = downloadId ?: return@LaunchedEffect
         while (true) {
-            val (value, done) = Updater.progress(context, id)
+            val (value, done, failed) = Updater.progress(context, id)
             percent = value
+            if (failed) {
+                // Never sit on 0%: say it failed and offer the browser.
+                message = "التحميل فشل — اتأكد من النت وجرّب تاني، أو نزّل النسخة من المتصفح"
+                step = Step.Broken
+                return@LaunchedEffect
+            }
             if (done) {
                 if (Updater.canInstall(context)) launchInstaller() else step = Step.Permission
                 return@LaunchedEffect
@@ -180,7 +186,17 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
                 Step.Broken -> {
                     Text(message, style = MaterialTheme.typography.bodyMedium, color = NotDoneRed)
                     Spacer(Modifier.height(Space.m))
-                    GhostButton("تمام") { onDismiss() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Box(Modifier.weight(1f)) {
+                            PrimaryButton("افتح في المتصفح") {
+                                Updater.openInBrowser(context, info.apkUrl)
+                                onDismiss()
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            GhostButton("تمام") { onDismiss() }
+                        }
+                    }
                 }
             }
         }
