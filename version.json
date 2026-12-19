@@ -1,7 +1,7 @@
 {
-  "versionCode": 49,
-  "versionName": "3.19",
-  "size": 7311024,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.19/app-release.apk",
-  "notes": "مسار التحديث الصح + شاشة فشل التحميل\nرقم الزبونة + واتساب\nأشكال هندسية مولّدة لكل زبونة"
+  "versionCode": 50,
+  "versionName": "3.20",
+  "size": 7311272,
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.20/app-release.apk",
+  "notes": "فقاعة عايمة فوق أي تطبيق\nبحث سريع من غير ما تسيب شغلك\nنسخ «الاسم — راك N» بضغطة"
 }

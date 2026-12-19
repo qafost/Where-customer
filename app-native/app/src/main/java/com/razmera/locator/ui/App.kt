@@ -2031,6 +2031,7 @@ internal fun SyncScreen(
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var hasBackup by remember { mutableStateOf(repo.backupExists()) }
+    var bubbleOn by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<com.razmera.locator.data.SyncPreview?>(null) }
     var confirmCode by remember { mutableStateOf("") }
     var nameCount by remember { mutableStateOf(0) }
@@ -2282,6 +2283,37 @@ internal fun SyncScreen(
                             hasBackup = repo.backupExists()
                         }
                     }
+                }
+            }
+        }
+
+        SettingCard("الفقاعة") {
+            Text(
+                "دايرة صغيرة تفضل فوق أي تطبيق. تدوس عليها تفتح بحث سريع من غير ما تسيب اللي بتعمله.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
+            GhostButton(if (bubbleOn) "اقفل الفقاعة" else "فعّل الفقاعة") {
+                if (bubbleOn) {
+                    com.razmera.locator.OverlayService.stop(context)
+                    bubbleOn = false
+                } else if (!android.provider.Settings.canDrawOverlays(context)) {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:${context.packageName}")
+                            )
+                        )
+                    }
+                    android.widget.Toast.makeText(
+                        context,
+                        "فعّل «الظهور فوق التطبيقات» وارجع دوس تاني",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    com.razmera.locator.OverlayService.start(context)
+                    bubbleOn = true
                 }
             }
         }
