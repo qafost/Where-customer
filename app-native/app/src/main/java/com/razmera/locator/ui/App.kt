@@ -1256,6 +1256,8 @@ internal fun ContainerScreen(
     // The last swipe, so a wrong one can be taken back without hunting in the log.
     var undo by remember { mutableStateOf<Triple<PersonName, Boolean, Boolean>?>(null) }
     var mergeUndo by remember { mutableStateOf<LogEntry?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
+    var resetUndo by remember { mutableStateOf<List<PersonName>?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(undo) {
         if (undo != null) {
@@ -1322,6 +1324,12 @@ internal fun ContainerScreen(
                 selected.clear()
             }
             RackAction("حذف الراك", R.drawable.ic_trash, Modifier.weight(1f), danger = true) { confirmDelete = true }
+            RackAction(
+                "تصفير الراك",
+                R.drawable.ic_refresh,
+                Modifier.weight(1f),
+                danger = names.isNotEmpty()
+            ) { if (names.isNotEmpty()) confirmReset = true }
         }
 
         Row(
@@ -1398,6 +1406,38 @@ internal fun ContainerScreen(
                         if (person != shown.last()) ThinDivider()
                     }
                 }
+            }
+        }
+        resetUndo?.let { people ->
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = Space.m, vertical = Space.s)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.ink)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "اتمسح ${Arabic.names(people.size)} من راك $number",
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "رجّع",
+                    color = palette.bg,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable {
+                            scope.launch { repo.restorePeople(people) }
+                            resetUndo = null
+                        }
+                        .padding(2.dp)
+                )
             }
         }
         mergeUndo?.let { entry ->
@@ -1517,6 +1557,45 @@ internal fun ContainerScreen(
                 )
             }
         }
+    }
+
+    if (confirmReset) {
+        val victims = names
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("تصفير راك $number؟") },
+            text = {
+                Text(
+                    "هتمسح ${Arabic.names(victims.size)} من راك $number. تقدر ترجّعهم كلهم من الشريط اللي تحت.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Text(
+                    "امسح الكل",
+                    color = NotDoneRed,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable {
+                            confirmReset = false
+                            scope.launch {
+                                repo.removeMany(victims)
+                                resetUndo = victims
+                                selecting = false
+                                selected.clear()
+                            }
+                        }
+                        .padding(Space.s)
+                )
+            },
+            dismissButton = {
+                Text(
+                    "إلغاء",
+                    color = palette.ink2,
+                    modifier = Modifier.clickable { confirmReset = false }.padding(Space.s)
+                )
+            }
+        )
     }
 
     pendingDelete?.let { victim ->
@@ -2046,7 +2125,7 @@ internal fun SyncScreen(
     var busy by remember { mutableStateOf(false) }
     var hasBackup by remember { mutableStateOf(repo.backupExists()) }
     // Read the real state so the switch never claims the bubble is off while it is on screen.
-    var bubbleOn by remember { mutableStateOf(com.razmera.locator.OverlayService.isRunning()) }
+    var bubbleOn by remember { mutableStateOf(com.razmera.locator.OverlayController.isShowing()) }
     var preview by remember { mutableStateOf<com.razmera.locator.data.SyncPreview?>(null) }
     var confirmCode by remember { mutableStateOf("") }
     var nameCount by remember { mutableStateOf(0) }
@@ -2310,7 +2389,7 @@ internal fun SyncScreen(
             )
             GhostButton(if (bubbleOn) "اقفل الفقاعة" else "فعّل الفقاعة") {
                 if (bubbleOn) {
-                    com.razmera.locator.OverlayService.stop(context)
+                    com.razmera.locator.OverlayController.hide(context)
                     bubbleOn = false
                 } else if (!android.provider.Settings.canDrawOverlays(context)) {
                     runCatching {
@@ -2327,7 +2406,7 @@ internal fun SyncScreen(
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 } else {
-                    com.razmera.locator.OverlayService.start(context)
+                    com.razmera.locator.OverlayController.show(context)
                     bubbleOn = true
                 }
             }

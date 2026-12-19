@@ -44,6 +44,8 @@ interface LocatorRepo {
     suspend fun addName(name: String, container: Int)
     suspend fun addMany(text: String, container: Int, area: String = ""): Int
     suspend fun setArea(person: PersonName, area: String) {}
+    /** Puts rows back exactly as they were (used by the rack reset undo). */
+    suspend fun restorePeople(people: List<PersonName>) {}
     /** Saves reviewed drafts (name + rack + area) in one go. */
     suspend fun addDrafts(drafts: List<Draft>): Int = 0
     fun closes(): Flow<List<Close>> = kotlinx.coroutines.flow.flowOf(emptyList())

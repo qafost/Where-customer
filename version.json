@@ -1,7 +1,7 @@
 {
-  "versionCode": 53,
-  "versionName": "3.23",
+  "versionCode": 54,
+  "versionName": "3.24",
   "size": 7327696,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.23/app-release.apk",
-  "notes": "صف النتيجة رأسي: الاسم سطر كامل فوق الأزرار\nالفقاعة بترجع فوق يمين زي ماسنجر\nلوج للعرض المقاس للاسم"
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.24/app-release.apk",
+  "notes": "فقاعة ولوحة من الأول (تصميم التطبيق)\nفقاعة واحدة عبر OverlayController\nتصفير الراك مع تأكيد و«رجّع»"
 }

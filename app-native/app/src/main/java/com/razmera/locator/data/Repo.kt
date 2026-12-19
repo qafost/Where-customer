@@ -342,6 +342,14 @@ class Repo(private val context: Context) : LocatorRepo {
         saveAll()
     }
 
+    override suspend fun restorePeople(people: List<PersonName>) = withContext(Dispatchers.IO) {
+        if (people.isEmpty()) return@withContext
+        save(people)
+        db.log().add(LogEntry(action = "undo", name = "${people.size} أسماء", container = people.first().container))
+        markDirty()
+        saveAll()
+    }
+
     override suspend fun setArea(person: PersonName, area: String) = withContext(Dispatchers.IO) {
         val clean = area.trim()
         if (clean == person.area) return@withContext
