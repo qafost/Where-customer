@@ -1,7 +1,7 @@
 {
-  "versionCode": 52,
-  "versionName": "3.22",
+  "versionCode": 53,
+  "versionName": "3.23",
   "size": 7327696,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.22/app-release.apk",
-  "notes": "إصلاح اسم الزبونة في لوحة الفقاعة\nفقاعة واحدة بس (singleton)\nسلوك ماسنجر: تلزق في الحافة\nسحب لتحت على ✕ يخفيها"
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.23/app-release.apk",
+  "notes": "صف النتيجة رأسي: الاسم سطر كامل فوق الأزرار\nالفقاعة بترجع فوق يمين زي ماسنجر\nلوج للعرض المقاس للاسم"
 }

@@ -184,8 +184,10 @@ class OverlayService : Service() {
         }
         val width = resources.displayMetrics.widthPixels
         val height = resources.displayMetrics.heightPixels
-        val savedX = prefs.getInt("x", width - size - dp(16))
-        val savedY = prefs.getInt("y", height / 3)
+        val statusBar = resources.getIdentifier("status_bar_height", "dimen", "android")
+            .takeIf { it > 0 }?.let { resources.getDimensionPixelSize(it) } ?: dp(24)
+        val savedX = prefs.getInt("x", width - size - dp(8))
+        val savedY = prefs.getInt("y", statusBar + dp(12))
         val layout = WindowManager.LayoutParams(
             size, size,
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -502,37 +504,60 @@ class OverlayService : Service() {
         }, 4000)
     }
 
+    /**
+     * One result: the name on its own full-width line, the actions on a line under it.
+     * Nothing that carries the name is weighted — a weighted child inside a wrapping parent
+     * measured to zero width, which is exactly how the name disappeared before.
+     */
     private fun resultRow(person: PersonName): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(4))
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(0, dp(6), 0, dp(6))
         }
         val name = TextView(this).apply {
-            text = label(person)
-            textSize = 14f
+            text = PersonLabel.line(person)
+            textSize = 15f
             setTextColor(Color.parseColor("#111114"))
+            maxLines = 2
+            includeFontPadding = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setOnClickListener { copy(person) }
         }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
         val yes = TextView(this).apply {
-            text = "✓"
-            textSize = 15f
+            text = if (person.done) "✓ استلم" else "✓ استلم"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (person.done) Color.parseColor("#111114") else Color.parseColor("#9AA0AA"))
-            setPadding(dp(8), dp(2), dp(8), dp(2))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener { toggle(person, true) }
         }
         val no = TextView(this).apply {
-            text = "✗"
-            textSize = 15f
+            text = "✗ ما استلم"
+            textSize = 12f
             setTextColor(if (!person.done) Color.parseColor("#C0392B") else Color.parseColor("#D9B3AE"))
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+            setPadding(dp(4), dp(4), dp(10), dp(4))
             setOnClickListener { toggle(person, false) }
         }
         val open = TextView(this).apply {
             text = "›"
             textSize = 18f
             setTextColor(Color.parseColor("#8A8A8E"))
-            setPadding(dp(10), 0, dp(4), 0)
+            setPadding(dp(4), 0, dp(2), 0)
             setOnClickListener {
                 closePanel()
                 startActivity(
@@ -542,13 +567,19 @@ class OverlayService : Service() {
                 )
             }
         }
-        // The row must be MATCH_PARENT, otherwise the weighted name gets zero width and disappears.
-        row.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        name.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        row.addView(yes)
-        row.addView(no)
-        row.addView(open)
-        return row
+        actions.addView(yes)
+        actions.addView(no)
+        actions.addView(open)
+        column.addView(name)
+        column.addView(actions)
+        // Proof for the next report: the name's measured width must not be zero.
+        name.post {
+            android.util.Log.d(
+                "OverlayPanel",
+                "name width=" + name.width + " height=" + name.height + " text=" + name.text
+            )
+        }
+        return column
     }
 
     private fun label(person: PersonName): String = PersonLabel.line(person)
