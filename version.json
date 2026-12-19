@@ -1,7 +1,7 @@
 {
-  "versionCode": 50,
-  "versionName": "3.20",
-  "size": 7311272,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.20/app-release.apk",
-  "notes": "فقاعة عايمة فوق أي تطبيق\nبحث سريع من غير ما تسيب شغلك\nنسخ «الاسم — راك N» بضغطة"
+  "versionCode": 51,
+  "versionName": "3.21",
+  "size": 7311312,
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.21/app-release.apk",
+  "notes": "لوحة فقاعة صغيرة (280dp) تحت/فوق الدايرة\nسحب لتحت يخفيها + رجّعها من الإشعار\nتختفي جوه التطبيق وترجع لما تخرج\nمكان حر محفوظ + مايك + آخر ٣ بحث\nاستلم/ما استلم جوه اللوحة مع رجّع"
 }

@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity() {
     private var sharedText by mutableStateOf<String?>(null)
     private var focusSearch by mutableStateOf(false)
+    private var openPerson by mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (intent.getStringExtra("focus") == "search") focusSearch = true
+        intent.getStringExtra("person")?.let { openPerson = it }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +73,8 @@ class MainActivity : ComponentActivity() {
                         onSharedHandled = { sharedText = null },
                         autoFocusSearch = focusSearch,
                         onFocusHandled = { focusSearch = false },
+                        openPersonId = openPerson,
+                        onPersonHandled = { openPerson = null },
                         onToggleTheme = {
                             dark = !dark
                             prefs.edit().putString("theme", if (dark) "dark" else "light").apply()

@@ -1,20 +1,28 @@
 package com.razmera.locator
 
+import android.app.Activity
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -30,40 +38,95 @@ import com.razmera.locator.data.PersonName
 import com.razmera.locator.data.Repo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 /**
- * A small bubble that floats over any app. Tap it and a compact search panel opens over the
- * current app; tapping a result copies «الاسم — راك N» and closes. Nothing is polled: a search
- * runs only while he is typing.
+ * A draggable bubble that floats over other apps. Tap it for a small search panel that sits next
+ * to the bubble; tap a result to copy «الاسم — راك N» or open the customer sheet. It hides itself
+ * while the app is on screen, remembers where he left it, and never polls in the background.
  */
 class OverlayService : Service() {
     private lateinit var window: WindowManager
     private var bubble: View? = null
     private var panel: View? = null
-    private lateinit var params: WindowManager.LayoutParams
+    private var panelRoot: LinearLayout? = null
+    private var undoBar: View? = null
+    private var params: WindowManager.LayoutParams? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val repo by lazy { Repo(applicationContext) }
+    private val handler = Handler(Looper.getMainLooper())
+    private var dimmed = false
+    private var insideApp = false
+    private lateinit var prefs: SharedPreferences
+    private val dimmer = Runnable {
+        if (panel == null) {
+            bubble?.animate()?.alpha(0.35f)?.setDuration(220)?.start()
+            dimmed = true
+        }
+    }
+
+    /** Speech results come back here so the mic works without leaving the overlay. */
+    private val speechReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val words = intent?.getStringExtra("text")
+            if (!words.isNullOrBlank()) {
+                openPanel(words)
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        prefs = getSharedPreferences("bubble", Context.MODE_PRIVATE)
+        window = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(speechReceiver, IntentFilter(SpeechProxyActivity.RESULT_ACTION), RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(speechReceiver, IntentFilter(SpeechProxyActivity.RESULT_ACTION))
+        }
+        (application as? Application)?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                insideApp = true
+                closePanel()
+                setBubbleVisible(false)
+            }
+            override fun onActivityPaused(activity: Activity) {
+                insideApp = false
+                setBubbleVisible(true)
+            }
+            override fun onActivityCreated(activity: Activity, bundle: Bundle?) {}
+            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, bundle: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, notification())
-        if (bubble == null) showBubble()
+        if (intent?.action == "show") setBubbleVisible(true) else if (bubble == null) showBubble()
         return START_STICKY
     }
 
     private fun notification(): Notification {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(CHANNEL, "الفقاعة", NotificationManager.IMPORTANCE_LOW)
-            manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "الفقاعة", NotificationManager.IMPORTANCE_LOW)
+            )
         }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val show = PendingIntent.getService(
+            this, 2, Intent(this, OverlayService::class.java).setAction("show"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val stop = PendingIntent.getService(
@@ -77,14 +140,17 @@ class OverlayService : Service() {
             .setContentText("دوس على الدايرة في أي مكان للبحث")
             .setSmallIcon(R.drawable.ic_search)
             .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "رجّع الفقاعة", show).build())
             .addAction(Notification.Action.Builder(null, "اقفلها", stop).build())
             .setOngoing(true)
             .build()
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun showBubble() {
-        window = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val size = (56 * resources.displayMetrics.density).toInt()
+        if (bubble != null) return
+        val size = dp(56)
         val view = TextView(this).apply {
             text = "؟"
             setTextColor(Color.WHITE)
@@ -94,10 +160,14 @@ class OverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#111114"))
-                setStroke((1 * resources.displayMetrics.density).toInt(), Color.parseColor("#3A3A40"))
+                setStroke(dp(1), Color.parseColor("#3A3A40"))
             }
         }
-        params = WindowManager.LayoutParams(
+        val width = resources.displayMetrics.widthPixels
+        val height = resources.displayMetrics.heightPixels
+        val savedX = prefs.getInt("x", width - size - dp(16))
+        val savedY = prefs.getInt("y", height / 3)
+        val layout = WindowManager.LayoutParams(
             size, size,
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
@@ -105,138 +175,322 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = resources.displayMetrics.widthPixels - size - (16 * resources.displayMetrics.density).toInt()
-            y = resources.displayMetrics.heightPixels / 3
+            x = savedX.coerceIn(0, maxOf(0, width - size))
+            y = savedY.coerceIn(0, maxOf(0, height - size))
         }
+        params = layout
         var startX = 0
         var startY = 0
         var touchX = 0f
         var touchY = 0f
+        var movedFar = false
         view.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = params.x
-                    startY = params.y
+                    startX = layout.x
+                    startY = layout.y
                     touchX = event.rawX
                     touchY = event.rawY
+                    movedFar = false
+                    if (dimmed) {
+                        view.animate().alpha(1f).setDuration(120).start()
+                        dimmed = false
+                    }
+                    handler.removeCallbacks(dimmer)
+                    handler.postDelayed(dimmer, 10_000)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = startX + (event.rawX - touchX).toInt()
-                    params.y = startY + (event.rawY - touchY).toInt()
-                    window.updateViewLayout(view, params)
+                    val dx = (event.rawX - touchX).toInt()
+                    val dy = (event.rawY - touchY).toInt()
+                    if (kotlin.math.abs(dx) > 12 || kotlin.math.abs(dy) > 12) movedFar = true
+                    layout.x = (startX + dx).coerceIn(0, maxOf(0, width - size))
+                    layout.y = (startY + dy).coerceIn(0, maxOf(0, height - size))
+                    runCatching { window.updateViewLayout(view, layout) }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    val moved = abs(event.rawX - touchX) > 12 || abs(event.rawY - touchY) > 12
-                    // Snap to the nearest edge.
-                    val width = resources.displayMetrics.widthPixels
-                    params.x = if (params.x + size / 2 < width / 2) 0 else width - size
-                    window.updateViewLayout(view, params)
-                    if (!moved) openPanel()
+                    val dy = event.rawY - touchY
+                    if (dy > dp(90) && movedFar) {
+                        // Dragged down = put it away; the notification brings it back.
+                        prefs.edit().putInt("x", layout.x).putInt("y", layout.y).apply()
+                        setBubbleVisible(false)
+                        closePanel()
+                    } else if (!movedFar) {
+                        if (panel == null) openPanel(null) else closePanel()
+                    } else {
+                        prefs.edit().putInt("x", layout.x).putInt("y", layout.y).apply()
+                    }
+                    handler.removeCallbacks(dimmer)
+                    handler.postDelayed(dimmer, 10_000)
                     true
                 }
                 else -> false
             }
         }
         bubble = view
-        window.addView(view, params)
+        handler.postDelayed(dimmer, 10_000)
+        if (!insideApp) runCatching { window.addView(view, layout) }
     }
 
-    private fun openPanel() {
-        if (panel != null) {
-            closePanel()
+    private fun setBubbleVisible(visible: Boolean) {
+        val view = bubble ?: run {
+            if (visible) showBubble()
             return
         }
-        val density = resources.displayMetrics.density
-        fun dp(value: Int) = (value * density).toInt()
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.WHITE)
-                setStroke(dp(1), Color.parseColor("#E6E6EB"))
-            }
-        }
-        val field = EditText(this).apply {
-            hint = "اسم الزبونة"
-            setSingleLine()
-            textSize = 16f
-            setTextColor(Color.parseColor("#111114"))
-            setHintTextColor(Color.parseColor("#8A8A8E"))
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        container.addView(field)
-        container.addView(results)
-
-        val layoutParams = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.9).toInt(),
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.CENTER
-        }
-
-        var job: kotlinx.coroutines.Job? = null
-        field.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                val text = s?.toString().orEmpty()
-                job?.cancel()
-                results.removeAllViews()
-                if (text.trim().length < 2) return
-                job = scope.launch {
-                    val all = repo.allNames()
-                    val needle = Arabic.fold(text.trim())
-                    val hits = all.filter { Arabic.matchesAll(it, needle) }.take(6)
-                    if (hits.isEmpty()) {
-                        results.addView(row("مفيش نتيجة", null))
-                    } else {
-                        hits.forEach { person -> results.addView(row(label(person), person)) }
-                    }
-                }
-            }
-        })
-
-        panel = container
-        window.addView(container, layoutParams)
-        field.requestFocus()
-    }
-
-    private fun label(person: PersonName): String =
-        if (person.container > 0) "${person.name} — راك ${person.container}"
-        else "${person.name} — شحن ومرتجعات"
-
-    private fun row(text: String, person: PersonName?): View {
-        val density = resources.displayMetrics.density
-        return TextView(this).apply {
-            this.text = text
-            textSize = 15f
-            setTextColor(if (person != null) Color.parseColor("#111114") else Color.parseColor("#8A8A8E"))
-            setPadding(0, (10 * density).toInt(), 0, (10 * density).toInt())
-            setOnClickListener {
-                if (person != null) {
-                    val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    manager.setPrimaryClip(ClipData.newPlainText("زبونة", label(person)))
-                    Toast.makeText(this@OverlayService, "اتنسخ", Toast.LENGTH_SHORT).show()
-                }
-                closePanel()
-            }
+        val layout = params ?: return
+        if (visible) {
+            if (view.parent == null && !insideApp) runCatching { window.addView(view, layout) }
+        } else {
+            if (view.parent != null) runCatching { window.removeView(view) }
         }
     }
 
     private fun closePanel() {
         panel?.let { view -> runCatching { window.removeView(view) } }
         panel = null
+        panelRoot = null
+        undoBar = null
+    }
+
+    /** A compact panel next to the bubble: field, close, up to three results. */
+    private fun openPanel(initial: String?) {
+        closePanel()
+        val layout = params ?: return
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.WHITE)
+                setStroke(dp(1), Color.parseColor("#E6E6EB"))
+            }
+            elevation = dp(8).toFloat()
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val field = EditText(this).apply {
+            hint = "اسم الزبونة"
+            setSingleLine()
+            textSize = 15f
+            setTextColor(Color.parseColor("#111114"))
+            setHintTextColor(Color.parseColor("#8A8A8E"))
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        val mic = TextView(this).apply {
+            text = "🎙"
+            textSize = 17f
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener {
+                runCatching {
+                    startActivity(
+                        Intent(this@OverlayService, SpeechProxyActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        }
+        val close = TextView(this).apply {
+            text = "✕"
+            textSize = 16f
+            setTextColor(Color.parseColor("#8A8A8E"))
+            setPadding(dp(8), 0, 0, 0)
+            setOnClickListener { closePanel() }
+        }
+        header.addView(field, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(mic)
+        header.addView(close)
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(header)
+        container.addView(results)
+
+        var job: Job? = null
+        fun render(text: String) {
+            job?.cancel()
+            results.removeAllViews()
+            if (text.trim().length < 2) {
+                val recent = prefs.getString("recent", "").orEmpty()
+                    .split("|").filter { it.isNotBlank() }.take(3)
+                if (recent.isEmpty()) {
+                    results.addView(hint("اكتب حرفين على الأقل"))
+                } else {
+                    results.addView(hint("آخر بحث"))
+                    recent.forEach { item ->
+                        results.addView(line(item, null) { field.setText(item); field.setSelection(item.length) })
+                    }
+                }
+                return
+            }
+            job = scope.launch {
+                val all = repo.allNames()
+                val needle = Arabic.fold(text.trim())
+                val hits = all.filter { Arabic.matchesAll(it, needle) }.take(3)
+                results.removeAllViews()
+                if (hits.isEmpty()) {
+                    results.addView(hint("مفيش نتيجة"))
+                } else {
+                    hits.forEach { person ->
+                        results.addView(resultRow(person))
+                    }
+                }
+            }
+        }
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { render(s?.toString().orEmpty()) }
+        })
+        if (!initial.isNullOrBlank()) {
+            field.setText(initial)
+            field.setSelection(initial.length)
+        }
+        render(initial.orEmpty())
+
+        val screenWidth = resources.displayMetrics.widthPixels
+        val panelWidth = minOf(dp(280), screenWidth - dp(24))
+        val above = layout.y > resources.displayMetrics.heightPixels / 2
+        val panelParams = WindowManager.LayoutParams(
+            panelWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = layout.x.coerceIn(0, maxOf(0, screenWidth - panelWidth))
+            y = if (above) maxOf(0, layout.y - dp(220)) else layout.y + dp(66)
+        }
+        panel = container
+        panelRoot = container
+        window.addView(container, panelParams)
+        field.requestFocus()
+    }
+
+    private fun hint(text: String): View = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(Color.parseColor("#8A8A8E"))
+        setPadding(0, dp(6), 0, dp(2))
+    }
+
+    private fun line(text: String, person: PersonName?, onClick: () -> Unit): View = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        setTextColor(Color.parseColor("#111114"))
+        setPadding(0, dp(7), 0, dp(7))
+        setOnClickListener { onClick() }
+    }
+
+    /** Same path as the app: repo.setDone, so it is stored locally and synced later. */
+    private fun toggle(person: PersonName, done: Boolean) {
+        scope.launch {
+            repo.setDone(person, done)
+            showUndo(person, !done)
+        }
+    }
+
+    private fun showUndo(person: PersonName, previous: Boolean) {
+        val root = panelRoot ?: return
+        undoBar?.let { runCatching { root.removeView(it) } }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        val text = TextView(this).apply {
+            this.text = if (previous) "اتغيّرت لـ«ما استلم» — رجّع" else "اتغيّرت لـ«استلم» — رجّع"
+            textSize = 12f
+            setTextColor(Color.parseColor("#8A8A8E"))
+        }
+        val undo = TextView(this).apply {
+            this.text = "رجّع"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#111114"))
+            setPadding(dp(8), 0, 0, 0)
+            setOnClickListener {
+                scope.launch { repo.setDone(person, previous) }
+                runCatching { root.removeView(bar) }
+                undoBar = null
+            }
+        }
+        bar.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(undo)
+        root.addView(bar)
+        undoBar = bar
+        handler.postDelayed({
+            runCatching { root.removeView(bar) }
+            if (undoBar === bar) undoBar = null
+        }, 4000)
+    }
+
+    private fun resultRow(person: PersonName): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val name = TextView(this).apply {
+            text = label(person)
+            textSize = 14f
+            setTextColor(Color.parseColor("#111114"))
+            setOnClickListener { copy(person) }
+        }
+        val yes = TextView(this).apply {
+            text = "✓"
+            textSize = 15f
+            setTextColor(if (person.done) Color.parseColor("#111114") else Color.parseColor("#9AA0AA"))
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            setOnClickListener { toggle(person, true) }
+        }
+        val no = TextView(this).apply {
+            text = "✗"
+            textSize = 15f
+            setTextColor(if (!person.done) Color.parseColor("#C0392B") else Color.parseColor("#D9B3AE"))
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            setOnClickListener { toggle(person, false) }
+        }
+        val open = TextView(this).apply {
+            text = "›"
+            textSize = 18f
+            setTextColor(Color.parseColor("#8A8A8E"))
+            setPadding(dp(10), 0, dp(4), 0)
+            setOnClickListener {
+                closePanel()
+                startActivity(
+                    Intent(this@OverlayService, MainActivity::class.java)
+                        .putExtra("person", person.id)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                )
+            }
+        }
+        row.addView(name, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(yes)
+        row.addView(no)
+        row.addView(open)
+        return row
+    }
+
+    private fun label(person: PersonName): String =
+        if (person.container > 0) "${person.name} — راك ${person.container}"
+        else "${person.name} — شحن ومرتجعات"
+
+    private fun copy(person: PersonName) {
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("زبونة", label(person)))
+        Toast.makeText(this, "اتنسخ", Toast.LENGTH_SHORT).show()
+        val recent = (listOf(person.name) + prefs.getString("recent", "").orEmpty()
+            .split("|").filter { it.isNotBlank() }).distinct().take(3)
+        prefs.edit().putString("recent", recent.joinToString("|")).apply()
+        closePanel()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(dimmer)
+        runCatching { unregisterReceiver(speechReceiver) }
         closePanel()
         bubble?.let { view -> runCatching { window.removeView(view) } }
         bubble = null

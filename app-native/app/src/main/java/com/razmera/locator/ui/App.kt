@@ -104,7 +104,9 @@ fun LocatorApp(
     sharedText: String? = null,
     onSharedHandled: () -> Unit = {},
     autoFocusSearch: Boolean = false,
-    onFocusHandled: () -> Unit = {}
+    onFocusHandled: () -> Unit = {},
+    openPersonId: String? = null,
+    onPersonHandled: () -> Unit = {}
 ) {
     var tab by remember { mutableStateOf(Tab.Search) }
     var query by remember { mutableStateOf("") }
@@ -150,6 +152,18 @@ fun LocatorApp(
             }
         }
         onSharedHandled()
+    }
+
+    // The floating bubble can ask for one customer directly.
+    LaunchedEffect(openPersonId) {
+        val id = openPersonId ?: return@LaunchedEffect
+        val person = repo.allNames().firstOrNull { it.id == id }
+        if (person != null) {
+            tab = Tab.Containers
+            openContainer = person.container
+            editing = person
+        }
+        onPersonHandled()
     }
 
     LaunchedEffect(autoFocusSearch) {
