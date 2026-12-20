@@ -1,7 +1,7 @@
 {
-  "versionCode": 57,
-  "versionName": "3.27",
-  "size": 7344084,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.27/app-release.apk",
-  "notes": "الربط بكود جديد بيضيف مش بيستبدل\nنسخة محلية قبل أي ربط\nأسماء التليفون مش بتتمسح"
+  "versionCode": 58,
+  "versionName": "3.28",
+  "size": 7376852,
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.28/app-release.apk",
+  "notes": "تصدير وجلب بدل الدمج\nشاشة الأكواد بعدد أسماء كل كود\nتنبيه الاسم المكرر بين الراكات\nمسح المستلمين من التليفون والسحابة"
 }

@@ -728,53 +728,159 @@ class Repo(private val context: Context) : LocatorRepo {
     private fun merge(local: List<PersonName>, remote: List<PersonName>): List<PersonName> =
         SyncMerge.merge(local, remote)
 
-    override suspend fun sync(): Result<SyncReport> = withContext(Dispatchers.IO) {
+    /**
+     * المزامنة التلقائية اتشالت: مفيش دمج ولا استبدال بيحصل لوحده. اللي فاضل
+     * هو نفس التصدير، وبيتنادى بس من مكان صريح.
+     */
+    override suspend fun sync(): Result<SyncReport> =
+        exportAll().map { SyncReport(it, true, it, 0) }
+
+    /**
+     * تصدير: اللي على التليفون بيستبدل اللي على السحابة — مش دمج.
+     * لو المستند على السحابة فيه أسماء مش على التليفون، بتتشال هناك.
+     */
+    override suspend fun exportAll(): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val settings = ensureSettings()
             if (settings.storeCode.isBlank()) {
-                return@withContext Result.failure(IllegalStateException("مفيش كود متجر — اربط المتجر الأول"))
+                return@withContext Result.failure(IllegalStateException("مفيش كود متجر — اربط الأول"))
             }
-            val remote = sync.pull(settings.storeCode)
-            val local = db.names().all()
-            if (remote == null) {
-                val payload = Payload.build(local, settings)
-                sync.push(settings.storeCode, payload, 1, settings.deviceName)
-                db.settings().save(
-                    ensureSettings().copy(rev = 1, updatedAt = System.currentTimeMillis(), lastSync = System.currentTimeMillis(), dirty = false)
-                )
-                saveAll()
-                return@withContext Result.success(SyncReport(local.size, true, local.size, 0))
+            val names = db.names().all()
+            if (names.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("مفيش أسماء على التليفون — مش هرفع حاجة فاضية"))
             }
-            val remoteNames = Payload.parse(remote.payload ?: "")
-            val merged = merge(local, remoteNames)
-            val remoteKeys = remoteNames.map { identity(it) }.toHashSet()
-            val localKeys = local.map { identity(it) }.toHashSet()
-            val uploadedCount = merged.count { identity(it) !in remoteKeys }
-            val downloadedCount = remoteNames.count { identity(it) !in localKeys }
-            val racks = maxOf(settings.containerCount, merged.maxOfOrNull { it.container } ?: 0)
-            val buildSettings = settings.copy(containerCount = racks)
-            val mergedPayload = Payload.build(merged, buildSettings)
-            val needsPush = mergedPayload != (remote.payload ?: "")
-            val nextRev = if (needsPush) maxOf(remote.rev, settings.rev) + 1 else maxOf(remote.rev, settings.rev)
-            if (needsPush) sync.push(settings.storeCode, mergedPayload, nextRev, settings.deviceName)
-            if (merged != local) {
-                db.names().clear()
-                save(merged)
-            }
-            saveAll()
+            val remote = runCatching { sync.pull(settings.storeCode) }.getOrNull()
+            val nextRev = maxOf(remote?.rev ?: 0, settings.rev) + 1
+            sync.push(settings.storeCode, Payload.build(names, settings), nextRev, settings.deviceName)
             db.settings().save(
                 ensureSettings().copy(
-                    containerCount = racks,
-                    labels = mergeLabels(settings.labels, Payload.parseLabels(remote.payload ?: "")),
                     rev = nextRev,
-                    updatedAt = if (needsPush) System.currentTimeMillis() else remote.updatedAt,
+                    updatedAt = System.currentTimeMillis(),
                     lastSync = System.currentTimeMillis(),
                     dirty = false
                 )
             )
-            Result.success(SyncReport(merged.size, needsPush, uploadedCount, downloadedCount))
+            db.log().add(LogEntry(action = "export", name = "${names.size} أسماء"))
+            Result.success(names.size)
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(e.message ?: "فشلت المزامنة", e))
+            Result.failure(IllegalStateException(e.message ?: "فشل التصدير", e))
+        }
+    }
+
+    /**
+     * جلب: اللي على السحابة بيستبدل اللي على التليفون — مش دمج.
+     * بناخد نسخة محلية الأول، ولو الحفظ وقع في النص بنرجّع اللي كان على التليفون.
+     */
+    override suspend fun importAll(): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val settings = ensureSettings()
+            if (settings.storeCode.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("مفيش كود متجر — اربط الأول"))
+            }
+            val remote = sync.pull(settings.storeCode)
+                ?: return@withContext Result.failure(IllegalStateException("مفيش بيانات على الكود ده"))
+            val names = Payload.parse(remote.payload ?: "")
+            if (names.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("السحابة فاضية — مش همسح اللي على التليفون"))
+            }
+            val local = db.names().all()
+            // نسخة محلية قبل أي استبدال: لو حصل أي حاجة، الأسماء مش بتضيع.
+            Backup.save(context, Payload.build(local, settings))
+            try {
+                db.names().clear()
+                save(names)
+            } catch (e: Exception) {
+                db.names().clear()
+                save(local)
+                throw e
+            }
+            db.settings().save(
+                ensureSettings().copy(
+                    rev = remote.rev,
+                    updatedAt = remote.updatedAt,
+                    lastSync = System.currentTimeMillis(),
+                    dirty = false,
+                    containerCount = maxOf(settings.containerCount, names.maxOfOrNull { it.container } ?: 0),
+                    labels = mergeLabels(settings.labels, Payload.parseLabels(remote.payload ?: ""))
+                )
+            )
+            db.log().add(LogEntry(action = "import", name = "${names.size} أسماء"))
+            saveAll()
+            Result.success(names.size)
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "فشل الجلب", e))
+        }
+    }
+
+    /**
+     * تقفيل اليوم: بيمسح كل اللي اتعلّم «استلم» من التليفون، وبعدين بيصدّر —
+     * والتصدير بيستبدل مستند السحابة بالكامل، فالصفوف الممسوحة بتختفي منها كمان.
+     * وبعدها بيقرا السحابة تاني ويتأكد إن العدد مطابق.
+     */
+    override suspend fun closeReceived(): Result<CloseResult> = withContext(Dispatchers.IO) {
+        try {
+            val settings = ensureSettings()
+            val victims = db.names().all().filter { it.received }
+            if (victims.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("مفيش حد مستلم تمسحه"))
+            }
+            // نسخة محلية الأول، قبل أي مسح.
+            Backup.save(context, Payload.build(db.names().all(), settings))
+            victims.forEach { db.names().delete(it.id) }
+            db.log().add(LogEntry(action = "close", name = "${victims.size} اتسلموا"))
+            val left = db.names().all()
+            if (settings.storeCode.isBlank()) {
+                return@withContext Result.success(
+                    CloseResult(victims.size, -1, false, "اتمسحوا من التليفون. مفيش كود متجر، فالسحابة ما اتلمستش.")
+                )
+            }
+            val pushed = exportAll()
+            if (pushed.isFailure) {
+                return@withContext Result.success(
+                    CloseResult(
+                        victims.size, -1, false,
+                        "اتمسحوا من التليفون، والسحابة ما اتحدّثتش: " + (pushed.exceptionOrNull()?.message ?: "")
+                    )
+                )
+            }
+            val remote = runCatching { sync.pull(settings.storeCode) }.getOrNull()
+            val remoteCount = remote?.let { Payload.parse(it.payload ?: "").size } ?: -1
+            val verified = remoteCount == left.size
+            Result.success(
+                CloseResult(
+                    victims.size, remoteCount, verified,
+                    if (verified) "" else "السحابة فيها $remoteCount والمفروض ${left.size}"
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "فشل التقفيل", e))
+        }
+    }
+
+    /** عدد الأسماء في كل كود. قراءة مستند واحد لكل كود — من غير قايمة على السحابة. */
+    override suspend fun codeInfo(codes: List<String>): List<CodeInfo> = withContext(Dispatchers.IO) {
+        val current = ensureSettings().storeCode
+        codes.distinct().map { raw ->
+            val clean = raw.uppercase().filter { it.isLetterOrDigit() }.take(6)
+            if (clean.length != 6) {
+                CodeInfo(code = raw, current = raw == current, error = "كود غير صالح")
+            } else {
+                runCatching {
+                    val remote = sync.pull(clean)
+                    when {
+                        remote == null -> CodeInfo(code = clean, current = clean == current, error = "مفيش بيانات")
+                        else -> CodeInfo(
+                            code = clean,
+                            names = Payload.parse(remote.payload ?: "").size,
+                            rev = remote.rev,
+                            updatedAt = remote.updatedAt,
+                            current = clean == current
+                        )
+                    }
+                }.getOrElse {
+                    CodeInfo(code = clean, current = clean == current, error = "تعذّرت القراءة")
+                }
+            }
         }
     }
 

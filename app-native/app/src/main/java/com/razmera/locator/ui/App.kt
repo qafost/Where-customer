@@ -112,6 +112,7 @@ fun LocatorApp(
     var query by remember { mutableStateOf("") }
     var openContainer by remember { mutableStateOf<Int?>(null) }
     var openReceived by remember { mutableStateOf(false) }
+    var showCodes by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
     var addRack by remember { mutableStateOf<Int?>(null) }
     var editing by remember { mutableStateOf<PersonName?>(null) }
@@ -179,6 +180,15 @@ fun LocatorApp(
     val results by resultsFlow.collectAsState(initial = emptyList())
     val total by repo.count().collectAsState(initial = 0)
     val allNames by repo.allNamesFlow().collectAsState(initial = emptyList())
+    // فهرس الأسماء للتكرار بين الراكات: مطبَّع للبحث، و«قريب» للياء الأخيرة.
+    val byFold = remember(allNames) {
+        allNames.filter { !it.received && it.container > 0 }
+            .groupBy { com.razmera.locator.data.Arabic.foldCached(it.name) }
+    }
+    val byLoose = remember(allNames) {
+        allNames.filter { !it.received && it.container > 0 }
+            .groupBy { com.razmera.locator.data.Arabic.looseCached(it.name) }
+    }
     val settings by repo.settings().collectAsState(initial = null)
     val receivedCount by repo.receivedCount().collectAsState(initial = 0)
     val containerCount = settings?.containerCount ?: 13
@@ -217,6 +227,8 @@ fun LocatorApp(
                         onGoSync = { tab = Tab.Sync },
                         onToggleDone = { person -> scope.launch { repo.setDone(person, !person.done) } },
                         onReceive = { person -> scope.launch { repo.receive(person) } },
+                        byFold = byFold,
+                        byLoose = byLoose,
                         dark = dark,
                         onToggleTheme = onToggleTheme,
                         autoFocus = focusSearch,
@@ -239,8 +251,20 @@ fun LocatorApp(
                         onOpenReceived = { openReceived = true }
                     )
                     Tab.Log -> LogScreen(repo, scope)
-                    Tab.Sync -> SyncScreen(repo, scope, context, onUpdateAvailable = { update = it })
+                    Tab.Sync -> SyncScreen(repo, scope, context, onOpenCodes = { showCodes = true }, onUpdateAvailable = { update = it })
                     Tab.Import -> ImportScreen(repo, scope, containerCount)
+                }
+            }
+            if (showCodes) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = palette.bg
+                ) {
+                    CodesScreen(
+                        repo = repo,
+                        currentCode = settings?.storeCode.orEmpty(),
+                        onBack = { showCodes = false }
+                    )
                 }
             }
             val rack = openContainer
@@ -307,6 +331,11 @@ fun LocatorApp(
             repo = repo,
             person = person,
             rackCount = containerCount,
+            duplicates = allNames.filter {
+                it.id != person.id && it.container > 0 && !it.received &&
+                    com.razmera.locator.data.Arabic.foldCached(it.name) ==
+                    com.razmera.locator.data.Arabic.foldCached(person.name)
+            },
             onClose = { editing = null }
         )
     }
@@ -433,6 +462,70 @@ private fun CloseSheet(
                         android.widget.Toast.makeText(context, "اتحفظ", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
+            }
+            var closeOpen by remember { mutableStateOf(false) }
+            var closeBusy by remember { mutableStateOf(false) }
+            var closeResult by remember { mutableStateOf<com.razmera.locator.data.CloseResult?>(null) }
+            val receivedNow by repo.receivedCount().collectAsState(initial = 0)
+            Spacer(Modifier.height(Space.m))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.card)
+                    .padding(horizontal = Space.m, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("مسح المستلمين", style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+                    Text(
+                        "بيمسحهم من التليفون ومن السحابة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.ink2
+                    )
+                }
+                Text(
+                    Arabic.names(receivedNow),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.ink
+                )
+            }
+            GhostButton(
+                "امسح المستلمين وقفل اليوم",
+                enabled = receivedNow > 0 && !closeBusy
+            ) { closeOpen = true }
+            if (closeBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            closeResult?.let { r ->
+                Text(
+                    buildString {
+                        append("اتمسح ${Arabic.names(r.deleted)} من التليفون.")
+                        if (r.verified) append(" السحابة بقت ${r.serverTotal} اسم — متأكد.")
+                        else if (r.note.isNotEmpty()) append(" " + r.note)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (r.verified) DoneGreen else NotDoneRed
+                )
+            }
+            if (closeOpen) {
+                CloseReceivedDialog(
+                    count = receivedNow,
+                    onConfirm = {
+                        closeOpen = false
+                        closeBusy = true
+                        scope.launch {
+                            val result = repo.closeReceived()
+                            closeResult = result.getOrNull()
+                            if (result.isFailure) {
+                                closeResult = com.razmera.locator.data.CloseResult(
+                                    0, -1, false,
+                                    "فشل: " + (result.exceptionOrNull()?.message ?: "")
+                                )
+                            }
+                            closeBusy = false
+                        }
+                    },
+                    onDismiss = { closeOpen = false }
+                )
             }
             if (history.isNotEmpty()) {
                 Spacer(Modifier.height(Space.m))
@@ -571,6 +664,8 @@ internal fun SearchScreen(
     onGoSync: () -> Unit,
     onToggleDone: (PersonName) -> Unit,
     onReceive: (PersonName) -> Unit = {},
+    byFold: Map<String, List<PersonName>> = emptyMap(),
+    byLoose: Map<String, List<PersonName>> = emptyMap(),
     dark: Boolean,
     onToggleTheme: () -> Unit,
     autoFocus: Boolean = false,
@@ -784,6 +879,8 @@ internal fun SearchScreen(
                                         query = query,
                                         staleDays = staleDays,
                                         label = labels[person.container] ?: "",
+                                        duplicateRacks = duplicateRacks(person, byFold),
+                                        nearRacks = nearRacks(person, byFold, byLoose),
                                         onClick = { rememberQuery(query); onOpen(person.container) },
                                         onToggle = {
                                             if (person.done) onToggleDone(person)
@@ -845,7 +942,9 @@ internal fun PersonRow(
     onClick: () -> Unit,
     onToggle: (() -> Unit)? = null,
     selected: Boolean? = null,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    duplicateRacks: List<Int> = emptyList(),
+    nearRacks: List<Int> = emptyList()
 ) {
     val palette = LocalPalette.current
     val colour = rackColor(person.container)
@@ -861,9 +960,17 @@ internal fun PersonRow(
                 else -> "شحن ومرتجعات"
             }
         )
-        if (label.isNotEmpty()) append(" · $label")
-        if (person.area.isNotEmpty()) append(" · ${person.area}")
-        append(if (known) " · بقاله $days يوم" else " · تاريخ غير معروف")
+        // لو فيه تكرار، السطر بيقوله على طول بدل التفاصيل — عشان ما يتقصّش.
+        if (duplicateRacks.isNotEmpty()) {
+            append(" · موجود كمان في " + duplicateRacks.joinToString(" و") { "راك $it" })
+        } else {
+            if (label.isNotEmpty()) append(" · $label")
+            if (person.area.isNotEmpty()) append(" · ${person.area}")
+            append(if (known) " · بقاله $days يوم" else " · تاريخ غير معروف")
+            if (nearRacks.isNotEmpty()) {
+                append(" · قريب من اسم في " + nearRacks.joinToString(" و") { "راك $it" })
+            }
+        }
     }
     RowItem(
         leading = {
@@ -887,7 +994,7 @@ internal fun PersonRow(
         },
         title = person.name,
         subtitle = subtitle,
-        subtitleColor = if (stale) NotDoneRed else null,
+        subtitleColor = if (stale || duplicateRacks.isNotEmpty()) NotDoneRed else null,
         onLongClick = onLongClick,
         trailing = {
             if (selected == null) {
@@ -928,6 +1035,34 @@ internal fun copyRackLine(context: android.content.Context, person: PersonName) 
 
 @Composable
 private fun paletteOf() = LocalPalette.current
+
+/**
+ * نفس الاسم في أكتر من راك: بنقارن بالشكل المطبَّع بتاع البحث (تشكيل، همزات، تاء مربوطة،
+ * «ال» في الأول، مسافات) — فـ«أحمد» و«احمد» اسم واحد. والقريب: نفس الحروف بعد ما نعتبر
+ * الياء الأخيرة ألف («نورى» = «نوري» = «نورا»)، وده بيتعرض كـ«قريب» ومش بيتدمج لوحده أبدًا.
+ */
+private fun duplicateRacks(person: PersonName, byFold: Map<String, List<PersonName>>): List<Int> =
+    (byFold[com.razmera.locator.data.Arabic.foldCached(person.name)] ?: emptyList())
+        .filter { it.container != person.container && it.container > 0 }
+        .map { it.container }
+        .distinct()
+        .sorted()
+
+private fun nearRacks(
+    person: PersonName,
+    byFold: Map<String, List<PersonName>>,
+    byLoose: Map<String, List<PersonName>>
+): List<Int> {
+    val same = com.razmera.locator.data.Arabic.foldCached(person.name)
+    return (byLoose[com.razmera.locator.data.Arabic.looseCached(person.name)] ?: emptyList())
+        .filter {
+            it.container != person.container && it.container > 0 &&
+                com.razmera.locator.data.Arabic.foldCached(it.name) != same
+        }
+        .map { it.container }
+        .distinct()
+        .sorted()
+}
 
 /**
  * A row you can drag: right = استلم (أخضر), left = ما استلم (أحمر). اللون بيملا الصف
@@ -1932,6 +2067,224 @@ private fun stateColour(state: String): Color = when (state) {
     else -> Color(0xFF8A8A8E)
 }
 
+/** تأكيد مسح المستلمين: العدد مكتوب، والمسح بيتمسح من التليفون ومن السحابة. */
+@Composable
+internal fun CloseReceivedDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val palette = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("مسح المستلمين؟") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("هيتمسح ${Arabic.names(count)} من التليفون.", style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+                Text("ونفس الحاجة من السحابة: السحابة بتتبدل بالأسماء اللي فاضلة.", style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+                Text("هتتحفظ نسخة محلية الأول.", style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+            }
+        },
+        confirmButton = {
+            Text(
+                "امسح",
+                color = NotDoneRed,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onConfirm).padding(Space.s)
+            )
+        },
+        dismissButton = {
+            Text("إلغاء", color = palette.ink2, modifier = Modifier.clickable(onClick = onDismiss).padding(Space.s))
+        }
+    )
+}
+
+/** تأكيد استبدال: بيقول بالظبط إيه اللي هيتمسح وكام. */
+@Composable
+internal fun ReplaceDialog(
+    title: String,
+    lines: List<String>,
+    confirm: String,
+    danger: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                lines.forEach { line ->
+                    Text(
+                        line,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (line.startsWith("خد بالك")) NotDoneRed else palette.ink
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Text(
+                confirm,
+                color = if (danger) NotDoneRed else palette.ink,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onConfirm).padding(Space.s)
+            )
+        },
+        dismissButton = {
+            Text(
+                "إلغاء",
+                color = palette.ink2,
+                modifier = Modifier.clickable(onClick = onDismiss).padding(Space.s)
+            )
+        }
+    )
+}
+
+/**
+ * الأكواد اللي التليفون ده استخدمها، وعدد الأسماء في كل واحد — بقراءة مباشرة لكل كود.
+ * مفيش قايمة لكل الأكواد اللي على السيرفر: دي محتاجة صلاحية list، وأي حد معاه مفتاح
+ * التطبيق يقدر يقراها — يعني نفس اللي بنقفله.
+ */
+@Composable
+internal fun CodesScreen(
+    repo: LocatorRepo,
+    currentCode: String,
+    onBack: () -> Unit,
+    preview: List<com.razmera.locator.data.CodeInfo>? = null
+) {
+    val palette = LocalPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
+    var codes by remember {
+        mutableStateOf(prefs.getString("codes", "").orEmpty().split("|").filter { it.isNotBlank() })
+    }
+    var info by remember { mutableStateOf(preview ?: emptyList()) }
+    var loading by remember { mutableStateOf(preview == null) }
+    var typed by remember { mutableStateOf("") }
+
+    fun remember(list: List<String>) {
+        val clean = list.map { it.uppercase().filter { c -> c.isLetterOrDigit() }.take(6) }
+            .filter { it.isNotBlank() }.distinct()
+        codes = clean
+        prefs.edit().putString("codes", clean.joinToString("|")).apply()
+    }
+
+    LaunchedEffect(currentCode, codes) {
+        if (preview != null) return@LaunchedEffect
+        val all = (listOf(currentCode) + codes).filter { it.isNotBlank() }.distinct()
+        if (all.isEmpty()) {
+            loading = false
+            info = emptyList()
+            return@LaunchedEffect
+        }
+        loading = true
+        info = repo.codeInfo(all)
+        loading = false
+        if (all.size != codes.size) remember(all)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        LargeHeader(
+            title = "الأكواد",
+            subtitle = "${Arabic.names(info.sumOf { it.names })} في ${info.size} كود",
+            leading = {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(palette.card)
+                        .clickable { onBack() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_chevron),
+                        contentDescription = "رجوع",
+                        tint = palette.ink,
+                        modifier = Modifier.size(18.dp).rotate(180f)
+                    )
+                }
+            }
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            Box(Modifier.padding(horizontal = Space.m)) {
+                Text(
+                    "بنجيب عدد الأسماء من السيرفر لكل كود على حدة. مش بنعرض كل الأكواد اللي على السيرفر — ده محتاج صلاحية قايمة، وأي حد معاه مفتاح التطبيق يقدر يقراها. تقدر تضيف كود هنا وتشوف عدده من غير ما تربطه.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.ink2
+                )
+            }
+            SettingCard("كود تشوفه") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.searchBg)
+                        .padding(horizontal = Space.m),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (typed.isEmpty()) {
+                        Text("كود المتجر (6 حروف)", style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
+                    }
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = typed,
+                        onValueChange = { v -> typed = v.uppercase().filter { it.isLetterOrDigit() }.take(6) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                PrimaryButton("أضف وشوف", enabled = typed.length == 6) {
+                    remember(codes + typed)
+                    typed = ""
+                }
+            }
+            if (loading) {
+                Box(Modifier.fillMaxWidth().padding(Space.m), contentAlignment = Alignment.Center) {
+                    LinearProgressIndicator()
+                }
+            }
+            if (info.isEmpty() && !loading) {
+                EmptyNote("مفيش أكواد لسه", "أول ما تربط كود، هيظهر هنا بعدد أسمائه.")
+            }
+            info.forEach { row ->
+                SettingCard(row.code) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (row.error.isEmpty()) Arabic.names(row.names) else row.error,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (row.error.isEmpty()) palette.ink else NotDoneRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (row.current) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(DoneGreen.copy(alpha = 0.14f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("الحالي", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = DoneGreen)
+                            }
+                        }
+                    }
+                    if (row.error.isEmpty() && row.updatedAt > 0L) {
+                        Text(
+                            "آخر كتابة · ${timeText(row.updatedAt)} · نسخة ${row.rev}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.ink2
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * راك المستلمين: كل واحدة اتعلّمت «استلم» بتتحفظ هنا، وراكها الأصلي محفوظ معاها
  * فتقدر ترجّعها لمكانها بضغطة.
@@ -2420,6 +2773,7 @@ internal fun SyncScreen(
     repo: LocatorRepo,
     scope: kotlinx.coroutines.CoroutineScope,
     context: Context,
+    onOpenCodes: () -> Unit = {},
     onUpdateAvailable: (com.razmera.locator.data.UpdateInfo) -> Unit = {}
 ) {
     val palette = LocalPalette.current
@@ -2452,7 +2806,7 @@ internal fun SyncScreen(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            listOf("١ الكود", "٢ المعاينة", "٣ النسخ والتنبيهات").forEachIndexed { index, label ->
+            listOf("١ الكود", "٢ النقل", "٣ النسخ والتنبيهات").forEachIndexed { index, label ->
                 Box(
                     Modifier
                         .weight(1f)
@@ -2529,14 +2883,7 @@ internal fun SyncScreen(
                     }
                 }
                 Box(Modifier.weight(1f)) {
-                    GhostButton("زامن دلوقتي", enabled = !busy) {
-                        busy = true
-                        scope.launch {
-                            val result = repo.sync()
-                            status = result.fold({ it.message }, { "فشلت المزامنة: " + (it.message ?: "سبب غير معروف") })
-                            busy = false
-                        }
-                    }
+                    GhostButton("الأكواد", enabled = !busy) { onOpenCodes() }
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -2547,51 +2894,117 @@ internal fun SyncScreen(
 
         }
         if (step == 1) {
-        SettingCard("اللي هيحصل قبل المزامنة") {
-            Text(
-                "بنحسب الأول من غير ما نلمس حاجة: كام اسم هيتضاف، كام هيتحدّث، كام هيتشال.",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.ink2
-            )
-            preview?.let { p ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(p.headline, style = MaterialTheme.typography.bodyMedium, color = palette.ink)
-                    Text(
-                        "الجهاز: ${p.localTotal} اسم · السحابة: ${p.remoteTotal} اسم · نسخة السحابة ${p.rev}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.ink2
-                    )
-                    if (p.remoteUpdatedAt > 0L) {
-                        Text("آخر كتابة على السحابة · ${timeText(p.remoteUpdatedAt)}", style = MaterialTheme.typography.bodySmall, color = palette.ink2)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Box(Modifier.weight(1f)) {
-                    GhostButton("احسب الأول", enabled = !busy) {
-                        busy = true
-                        scope.launch {
-                            preview = repo.previewSync().getOrNull()
-                            status = if (preview == null) "مش قادر أقرا السحابة — اتأكد من النت والكود" else ""
-                            busy = false
-                        }
-                    }
-                }
-                Box(Modifier.weight(1f)) {
-                    PrimaryButton("زامن", enabled = !busy && s?.storeCode?.isNotBlank() == true) {
-                        busy = true
-                        scope.launch {
-                            val result = repo.sync()
-                            status = result.fold({ it.message }, { "فشلت المزامنة: " + (it.message ?: "سبب غير معروف") })
-                            preview = repo.previewSync().getOrNull()
-                            busy = false
-                        }
-                    }
-                }
+        var exportOpen by remember { mutableStateOf(false) }
+        var importOpen by remember { mutableStateOf(false) }
+        var serverCount by remember { mutableStateOf(-1) }
+        var reading by remember { mutableStateOf(false) }
+        LaunchedEffect(step, nameCount) {
+            if (step == 1) {
+                reading = true
+                serverCount = repo.previewSync().getOrNull()?.remoteTotal ?: -1
+                reading = false
             }
         }
 
+        SettingCard("تصدير · التليفون بيستبدل السحابة") {
+            Text(
+                "بيرفع الأسماء اللي على التليفون ويكتبها مكان اللي على السحابة. أي اسم على السحابة ومش على التليفون بيتشال من السحابة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
+            Text("التليفون: $nameCount اسم", style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+            GhostButton("تصدير…", enabled = !busy && nameCount > 0) { exportOpen = true }
         }
+
+        Spacer(Modifier.height(Space.m))
+
+        SettingCard("جلب · السحابة بتستبدل التليفون") {
+            Text(
+                "بينزّل اللي على السحابة ويكتبه مكان اللي على التليفون. أي اسم على التليفون ومش على السحابة بيتشال من التليفون.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        reading -> "بقرا السحابة…"
+                        serverCount >= 0 -> "السحابة: $serverCount اسم"
+                        else -> "السحابة: مش قادر أقراها"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f)
+                )
+                PillButton("اقرأ") {
+                    reading = true
+                    scope.launch {
+                        serverCount = repo.previewSync().getOrNull()?.remoteTotal ?: -1
+                        reading = false
+                    }
+                }
+            }
+            GhostButton("جلب…", enabled = !busy && s?.storeCode?.isNotBlank() == true) { importOpen = true }
+        }
+
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Space.s))
+        if (status.isNotEmpty()) {
+            Text(status, style = MaterialTheme.typography.bodySmall, color = palette.ink)
+        }
+
+        if (exportOpen) {
+            ReplaceDialog(
+                title = "تصدير؟",
+                lines = buildList {
+                    add("هيترفع $nameCount اسم من التليفون.")
+                    if (serverCount >= 0) add("على السحابة دلوقتي $serverCount اسم.")
+                    add("أي اسم على السحابة ومش على التليفون هيتشال من السحابة.")
+                    add("الأسماء اللي على التليفون مش بتتمسح.")
+                },
+                confirm = "صدّر واستبدل",
+                danger = false,
+                onConfirm = {
+                    exportOpen = false
+                    busy = true
+                    scope.launch {
+                        val result = repo.exportAll()
+                        status = result.fold({ "تم التصدير: $it اسم على السحابة" }, { "فشل التصدير: " + (it.message ?: "سبب غير معروف") })
+                        serverCount = repo.previewSync().getOrNull()?.remoteTotal ?: serverCount
+                        busy = false
+                    }
+                },
+                onDismiss = { exportOpen = false }
+            )
+        }
+
+        if (importOpen) {
+            ReplaceDialog(
+                title = "جلب؟",
+                lines = buildList {
+                    if (serverCount >= 0) add("اللي على السحابة: $serverCount اسم.")
+                    add("اللي على التليفون: $nameCount اسم.")
+                    if (serverCount >= 0 && nameCount > serverCount) {
+                        add("خد بالك: التليفون فيه ${nameCount - serverCount} اسم أكتر من السحابة — الجلب هيمسحهم من التليفون.")
+                    }
+                    add("كل الأسماء اللي على التليفون هتتشال وتتبدل باللي على السحابة.")
+                    add("هتتحفظ نسخة من اللي على التليفون الأول.")
+                },
+                confirm = "اجلب واستبدل",
+                danger = true,
+                onConfirm = {
+                    importOpen = false
+                    busy = true
+                    scope.launch {
+                        val result = repo.importAll()
+                        status = result.fold({ "تم الجلب: $it اسم على التليفون" }, { "فشل الجلب: " + (it.message ?: "سبب غير معروف") })
+                        busy = false
+                    }
+                },
+                onDismiss = { importOpen = false }
+            )
+        }
+
+        }
+
         if (step == 2) {
         SettingCard("مسح الكود من الجهاز") {
             Text(
@@ -3239,14 +3652,20 @@ internal fun DraftReviewSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CustomerSheet(repo: LocatorRepo, person: PersonName, rackCount: Int, onClose: () -> Unit) {
+internal fun CustomerSheet(
+    repo: LocatorRepo,
+    person: PersonName,
+    rackCount: Int,
+    onClose: () -> Unit,
+    duplicates: List<PersonName> = emptyList()
+) {
     val palette = LocalPalette.current
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = palette.bg
     ) {
-        CustomerSheetContent(repo, person, rackCount, onClose)
+        CustomerSheetContent(repo, person, rackCount, onClose, duplicates = duplicates)
     }
 }
 
@@ -3257,6 +3676,7 @@ internal fun CustomerSheetContent(
     person: PersonName,
     rackCount: Int,
     onClose: () -> Unit,
+    duplicates: List<PersonName> = emptyList(),
     preview: Boolean = false
 ) {
     val palette = LocalPalette.current
@@ -3286,6 +3706,28 @@ internal fun CustomerSheetContent(
                         .height(4.dp)
                         .clip(RoundedCornerShape(50))
                         .background(palette.ink2.copy(alpha = 0.3f))
+                )
+            }
+        }
+        if (duplicates.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFFFF4E5))
+                    .padding(horizontal = Space.m, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    "الاسم ده موجود كمان في " +
+                        duplicates.map { "راك ${it.container}" }.distinct().sorted().joinToString(" و"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF92400E)
+                )
+                Text(
+                    "التطبيق مش بيدمجهم لوحده — لو هما نفس الزبونة، امسح واحدة منهم.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF92400E)
                 )
             }
         }

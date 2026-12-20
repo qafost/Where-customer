@@ -74,6 +74,14 @@ interface LocatorRepo {
     suspend fun previewSync(): Result<SyncPreview>
     suspend fun unlinkCode(): Result<Int>
     suspend fun sync(): Result<SyncReport>
+    /** تصدير: اللي على التليفون بيستبدل اللي على السحابة. */
+    suspend fun exportAll(): Result<Int> = Result.success(0)
+    /** جلب: اللي على السحابة بيستبدل اللي على التليفون، بعد نسخة محلية. */
+    suspend fun importAll(): Result<Int> = Result.success(0)
+    /** عدد الأسماء في كل كود، بقراءة مباشرة لكل واحد (من غير قايمة). */
+    suspend fun codeInfo(codes: List<String>): List<CodeInfo> = emptyList()
+    /** تقفيل اليوم: بيمسح المستلمين من التليفون ومن السحابة، وبيرجّع اللي حصل. */
+    suspend fun closeReceived(): Result<CloseResult> = Result.success(CloseResult(0, -1, false))
     suspend fun undo(entry: LogEntry): Boolean
     suspend fun clearLog()
 }

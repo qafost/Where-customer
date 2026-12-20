@@ -6,12 +6,9 @@ import androidx.work.WorkerParameters
 import com.razmera.locator.data.Repo
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        return try {
-            Repo(applicationContext).sync()
-            Result.success()
-        } catch (e: Exception) {
-            Result.retry()
-        }
-    }
+    /**
+     * مفيش كتابة تلقائية خلاص. التطبيق بقى بيستبدل (تصدير/جلب) بضغطة صريحة من
+     * صاحب التليفون، فالشغل في الخلفية مش بيمسك بيانات ولا بيرفعها لوحده.
+     */
+    override suspend fun doWork(): Result = Result.success()
 }
