@@ -2512,6 +2512,11 @@ internal fun SyncScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
+            Text(
+                "الربط بيضيف اللي على الكود للأسماء اللي على التليفون — مفيش حاجة بتتمسح.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 Box(Modifier.weight(1f)) {
                     PrimaryButton("اربط", enabled = !busy && code.length == 6) {

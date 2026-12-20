@@ -534,6 +534,11 @@ class Repo(private val context: Context) : LocatorRepo {
         db.settings().save(settings.copy(dirty = true, updatedAt = System.currentTimeMillis()))
     }
 
+    /**
+     * ربط التليفون بكود متجر. مش استبدال: اللي على التليفون بيتحفظ في نسخة محلية الأول،
+     * وبعدين بيتعمل اتحاد بينه وبين اللي على الكود — مفيش زبونة بتتشال من التليفون.
+     * واللي على التليفون ومش على الكود بيترفع عليه على طول.
+     */
     override suspend fun join(code: String): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val clean = code.uppercase().replace(Regex("[^A-Z0-9]"), "").take(6)
@@ -541,22 +546,37 @@ class Repo(private val context: Context) : LocatorRepo {
             val remote = sync.pull(clean) ?: return@withContext Result.failure(IllegalStateException("مفيش بيانات بالكود ده"))
             val names = Payload.parse(remote.payload ?: "")
             if (names.isEmpty()) return@withContext Result.failure(IllegalStateException("المستند ده فاضي"))
-            db.names().clear()
-            save(names)
             val settings = ensureSettings()
-            val remoteLabels = Payload.parseLabels(remote.payload ?: "")
-            db.settings().save(
-                settings.copy(
-                    storeCode = clean,
-                    rev = remote.rev,
-                    updatedAt = remote.updatedAt,
-                    dirty = false,
-                    lastSync = System.currentTimeMillis(),
-                    labels = mergeLabels(settings.labels, remoteLabels)
-                )
+            val local = db.names().all()
+            // نسخة محلية قبل أي حاجة: لو الكود الجديد ناقص، الأسماء مش بتضيع.
+            Backup.save(context, Payload.build(local, settings))
+            val merged = SyncMerge.merge(local, names)
+            db.names().clear()
+            save(merged)
+            val racks = maxOf(settings.containerCount, merged.maxOfOrNull { it.container } ?: 0)
+            val nextSettings = settings.copy(
+                storeCode = clean,
+                rev = remote.rev,
+                updatedAt = remote.updatedAt,
+                dirty = false,
+                lastSync = System.currentTimeMillis(),
+                containerCount = racks,
+                labels = mergeLabels(settings.labels, Payload.parseLabels(remote.payload ?: ""))
             )
+            db.settings().save(nextSettings)
+            val payload = Payload.build(merged, nextSettings)
+            if (payload != (remote.payload ?: "")) {
+                val pushed = runCatching { sync.push(clean, payload, remote.rev + 1, settings.deviceName) }.isSuccess
+                db.settings().save(
+                    ensureSettings().copy(
+                        rev = if (pushed) remote.rev + 1 else remote.rev,
+                        updatedAt = if (pushed) System.currentTimeMillis() else remote.updatedAt,
+                        dirty = !pushed
+                    )
+                )
+            }
             saveAll()
-            Result.success(names.size)
+            Result.success(merged.size)
         } catch (e: Exception) {
             Result.failure(e)
         }
