@@ -2906,6 +2906,71 @@ internal fun SyncScreen(
             }
         }
 
+        // الرقمين قدام عينه فوق الزرارين، ومعاهم تصدير CSV للتأمين.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.card)
+                .padding(horizontal = Space.m, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "تليفونك: $nameCount — السحابة: " + if (serverCount >= 0) "$serverCount" else "؟",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.ink
+                )
+                Text(
+                    when {
+                        reading -> "بقرا السحابة…"
+                        serverCount < 0 -> "مش قادر أقرا السحابة"
+                        nameCount > serverCount -> "التليفون فيه ${nameCount - serverCount} اسم أكتر من السحابة"
+                        nameCount == serverCount -> "العدد متساوي"
+                        else -> "السحابة فيها ${serverCount - nameCount} اسم أكتر"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (serverCount >= 0 && nameCount > serverCount) NotDoneRed else palette.ink2
+                )
+            }
+            PillButton("اقرأ") {
+                reading = true
+                scope.launch {
+                    serverCount = repo.previewSync().getOrNull()?.remoteTotal ?: -1
+                    reading = false
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s)
+        ) {
+            Box(Modifier.weight(1f)) {
+                GhostButton("تصدير CSV") {
+                    scope.launch {
+                        val file = repo.exportCsv()
+                        if (file == null) {
+                            android.widget.Toast.makeText(context, "مفيش أسماء تتصدّر", android.widget.Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        runCatching {
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                context, "${context.packageName}.updates", file
+                            )
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "تصدير الزبائن"))
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(Space.m))
+
         SettingCard("تصدير · التليفون بيستبدل السحابة") {
             Text(
                 "بيرفع الأسماء اللي على التليفون ويكتبها مكان اللي على السحابة. أي اسم على السحابة ومش على التليفون بيتشال من السحابة.",
@@ -2924,26 +2989,18 @@ internal fun SyncScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.ink2
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val blocked = serverCount >= 0 && nameCount > serverCount
+            if (blocked) {
                 Text(
-                    when {
-                        reading -> "بقرا السحابة…"
-                        serverCount >= 0 -> "السحابة: $serverCount اسم"
-                        else -> "السحابة: مش قادر أقراها"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink,
-                    modifier = Modifier.weight(1f)
+                    "الجلب مقفول: التليفون فيه $nameCount والسحابة فيها $serverCount. اعمل «تصدير» الأول.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NotDoneRed
                 )
-                PillButton("اقرأ") {
-                    reading = true
-                    scope.launch {
-                        serverCount = repo.previewSync().getOrNull()?.remoteTotal ?: -1
-                        reading = false
-                    }
-                }
             }
-            GhostButton("جلب…", enabled = !busy && s?.storeCode?.isNotBlank() == true) { importOpen = true }
+            GhostButton(
+                "جلب…",
+                enabled = !busy && !blocked && s?.storeCode?.isNotBlank() == true
+            ) { importOpen = true }
         }
 
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Space.s))

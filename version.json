@@ -1,7 +1,7 @@
 {
-  "versionCode": 58,
-  "versionName": "3.28",
+  "versionCode": 59,
+  "versionName": "3.29",
   "size": 7376852,
-  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.28/app-release.apk",
-  "notes": "تصدير وجلب بدل الدمج\nشاشة الأكواد بعدد أسماء كل كود\nتنبيه الاسم المكرر بين الراكات\nمسح المستلمين من التليفون والسحابة"
+  "apk": "https://github.com/qafost/Where-customer/raw/main/releases/v3.29/app-release.apk",
+  "notes": "الجلب مقفول لو التليفون أكبر من السحابة\nعدّاد «تليفونك / السحابة» فوق الزرارين\nتصدير CSV جنبهم"
 }
